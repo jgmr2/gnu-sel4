@@ -10,16 +10,7 @@
 name: Docker image
 
 on:
-  push:
-    branches: [main]
-    paths:                       # only when what goes into the image changes
-      - Dockerfile
-      - .dockerignore
-      - deps.lock
-      - fetch-deps.sh
-      - projects/gnu-sel4/microkit/*.patch
-      - .github/workflows/docker-image.yml
-  workflow_dispatch:             # and by hand, from the Actions tab
+  workflow_dispatch:             # solo manual / bajo demanda (no en cada commit)
 
 jobs:
   image:
