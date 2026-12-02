@@ -26,7 +26,8 @@ enum { US_FREE, US_NEW, US_LISTEN, US_CONN };
 
 static struct usock {
     int state;
-    bool dgram;                            /* SOCK_DGRAM: each send is one message [len 4][data] */
+    bool dgram;                            /* SOCK_DGRAM / SOCK_SEQPACKET: each send is [len 4][data] */
+    bool seqpacket;                        /* SOCK_SEQPACKET: connection-oriented + message-framed */
     int peer;                              /* index of the peer (US_CONN) */
     bool peer_closed;
     int pid;                               /* process that created it (the peer's SO_PEERCRED) */
@@ -127,10 +128,12 @@ static long usock_fd(int ui, long flags)
 
 long usock_new(long type)
 {
-    if ((type & 0xf) != 1 && (type & 0xf) != 2) return -EPROTONOSUPPORT;   /* STREAM and DGRAM */
+    int t = type & 0xf;
+    if (t != 1 && t != 2 && t != 5) return -EPROTONOSUPPORT;   /* STREAM, DGRAM, SEQPACKET */
     int u = usock_alloc();
     if (u < 0) return -ENFILE;
-    usocks[u].dgram = (type & 0xf) == 2;
+    usocks[u].dgram = (t == 2 || t == 5);
+    usocks[u].seqpacket = (t == 5);
     long fd = usock_fd(u, type);
     if (fd < 0) usocks[u].state = US_FREE;
     return fd;
@@ -138,13 +141,15 @@ long usock_new(long type)
 
 long usock_pair(long type)
 {
-    if ((type & 0xf) != 1 && (type & 0xf) != 2) return -EPROTONOSUPPORT;
+    int t = type & 0xf;
+    if (t != 1 && t != 2 && t != 5) return -EPROTONOSUPPORT;
     int a = usock_alloc(), b = a >= 0 ? usock_alloc() : -1;
     if (b < 0) {
         if (a >= 0) usocks[a].state = US_FREE;
         return -ENFILE;
     }
-    usocks[a].dgram = usocks[b].dgram = (type & 0xf) == 2;
+    usocks[a].dgram = usocks[b].dgram = (t == 2 || t == 5);
+    usocks[a].seqpacket = usocks[b].seqpacket = (t == 5);
     usocks[a].state = usocks[b].state = US_CONN;
     usocks[a].peer = b;
     usocks[b].peer = a;
@@ -193,6 +198,8 @@ long usock_connect(struct ofile *f, long alen)
     if (l->npend == 8) return -EAGAIN;
     int s = usock_alloc();                              /* the server's end */
     if (s < 0) return -ENFILE;
+    usocks[s].dgram = l->dgram;
+    usocks[s].seqpacket = l->seqpacket;
     usocks[s].state = u->state = US_CONN;
     usocks[s].peer = f->ino;
     usocks[s].pid = l->pid;
@@ -375,7 +382,7 @@ switch (nr) {
             microkit_mr_set(1, 12);
             return 0;
         }
-        int v = a3 == 3 /* SO_TYPE */ ? 1 : 0;
+        int v = a3 == 3 /* SO_TYPE */ ? (u->seqpacket ? 5 : (u->dgram ? 2 : 1)) : 0;
         memcpy((void *)client_buf, &v, 4);
         microkit_mr_set(1, 4);
         return 0;

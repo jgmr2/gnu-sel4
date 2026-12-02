@@ -296,7 +296,7 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
        threads needed: libwayland runs single-threaded
    - [ ] Phase 0b: PS/2 mouse; Latin American keyboard layout; virtual consoles; /dev/input and
          a mappable /dev/fb0 exposed by fbcon
-   - [ ] Phase 1b: signalfd, shm_open (/dev/shm), AF_UNIX SEQPACKET, nested epoll in poll
+   - [~] Phase 1b: signalfd, [x] shm_open (/dev/shm), [x] AF_UNIX SEQPACKET, nested epoll in poll
    - [ ] Phase 2: libwayland (server + client; libffi), wayland-protocols (xdg-shell), a
          precompiled XKB keymap sent to the clients
    - [ ] Phase 3: the compositor, a POSIX process in C: libwayland-server, wl_shm, xdg-shell; one
