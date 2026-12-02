@@ -264,7 +264,8 @@ void init(void)
          * TSC took 0.601s, HPET took 12.263s!
          */
     } else {
-        LOG_TIMER_DRIVER("using TSC as clocksource, HPET as clockevent\n");
+        LOG_TIMER_DRIVER("using TSC as clocksource (%llu Hz), HPET as clockevent (%llu Hz)\n",
+                         (unsigned long long)tsc_freq, (unsigned long long)hpet_freq);
         /* Great! Can fastpath time read PPCs. But we still use the HPET for interrupts,
          * as seL4 uses already used the TSC interrupt mechanism (Local APIC timer) for scheduling. */
     }

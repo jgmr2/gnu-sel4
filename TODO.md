@@ -39,9 +39,13 @@ Phase 1 — ARM64 as complete as x86 (without the VM):
    POSIX_SYS_ASYNC_RETURN), gzip (signal.h first), epoll_event (not a bug: epoll is in the runtime)
 5. [x] The protocol's arguments as int64_t in server and runtime (S-M): shared code, fixes wasm32
 6. [~] Network on ARM (M-L): [x] sDDF's virtio-net over MMIO, F-Stack for arm64, DHCP, DNS, TCP
-   (nettest example.com: all good; in the smoke test: loopback and the DHCP lease); [ ] TLS (a TLS
-   library, CA certificates) for curl: phase 2 pulls images over HTTPS
-7. ARM's own screen, fbcon (M): the page's VNC shows the real console
+   (nettest example.com: all good; in the smoke test: loopback and the DHCP lease); [~] TLS (`curl`
+   HTTPS with mbedTLS + Mozilla CA certs) needs verification alongside `vm_net_copier` on `qemu-arm`
+7. [x] ARM's own screen, fbcon (M): `bochs-display` + `virtio-input` (keyboard/tablet, Latam + US
+   `Ctrl+Alt+Space`, `/dev/fb0`, `/dev/input`); the page's VNC shows the real console and Wayland desktop
+8. [~] ARM64 Linux VM + Docker: [x] `CLIENT_VMM` on `qemu_virt_aarch64` (`virtio-mmio` console/blk/net/vsock),
+   Alpine 3.24 `aarch64` + Linux 6.18.66 + `dockerd 29.9.3` (`linux uname -a` and `docker --version` verified);
+   [ ] verify `9pd` (`/mnt/sel4`) and tune TCG performance (`RELEASE=1`, larger `blk` data buffer)
    Decision due during phase 1: where the product runs (ARM boards or ARM servers on bare metal:
    seL4 needs EL2, which ordinary cloud VMs do not give)
 
@@ -294,16 +298,18 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
        64 processes), 7 (the VM side). Sway/wlroots dropped: cairo, pango, glib, harfbuzz,
        freetype, fontconfig, libdrm, libinput would multiply the native attack surface. No
        threads needed: libwayland runs single-threaded
-   - [ ] Phase 0b: PS/2 mouse; Latin American keyboard layout; virtual consoles; /dev/input and
+   - [x] Phase 0b: PS/2 mouse; Latin American keyboard layout; virtual consoles; /dev/input and
          a mappable /dev/fb0 exposed by fbcon
-   - [~] Phase 1b: signalfd, [x] shm_open (/dev/shm), [x] AF_UNIX SEQPACKET, nested epoll in poll
-   - [ ] Phase 2: libwayland (server + client; libffi), wayland-protocols (xdg-shell), a
+   - [x] Phase 1b: signalfd, shm_open (/dev/shm), AF_UNIX SEQPACKET, nested epoll in poll
+   - [x] Phase 2: libwayland (server + client; libffi), wayland-protocols (xdg-shell), a
          precompiled XKB keymap sent to the clients
-   - [ ] Phase 3: the compositor, a POSIX process in C: libwayland-server, wl_shm, xdg-shell; one
+   - [x] Phase 3: the compositor, a POSIX process in C: libwayland-server, wl_shm, xdg-shell; one
          epoll loop with a 60 Hz timerfd as the frame clock; i3-style tiling and floating windows
          in one tree; CPU rendering of damaged regions (AVX2 if seL4 saves the AVX state: check
          XSAVE); Spleen for decorations; sway-style resize transactions
-   - [ ] Phase 4: a native terminal (foot or our own)
+   - [x] Phase 4: a native terminal (`wlterm`, reusing `console/term.c`, `console/keymap.c`, and
+         `font_spleen.h`; `pty_master_read` `O_NONBLOCK` fixed so `zsh` prompt renders cleanly;
+         `testall` 7/7 passes on ARM64; `/etc/zlogin` auto-starts `compositor --term`)
    - [ ] Phase 5: VM windows, Qubes/WSLg-style. A headless compositor inside the VM (weston or
          sway headless, Xwayland for X11 programs) speaks the full protocol with the applications;
          only a simple protocol crosses into native (window created, size, title, pixels of the
@@ -470,9 +476,11 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
          support; an SMP config with 4 cores too) and booted with -machine virt,virtualization=on;
          (2) posix_server on ARM: its page tables, process start, signals and the FPU, and the
          system call numbers (aarch64's generic numbering has no open or fork: the runtime maps
-         them to the protocol's); (3) the native system: virtio disk, fs_ext2, the ports
-         cross-built, the suite; (4) netstack (F-Stack) for arm64; (5) the Linux VM with Docker
-         (libvmm's own platform; Alpine aarch64)
+         them to the protocol's); (3) [x] the native system: virtio disk, fs_ext2, the ports
+         cross-built, `fbcon` + Wayland desktop (`compositor`, `wlterm`), `testall` 7/7;
+         (4) [x] netstack (F-Stack) for arm64; (5) [~] the Linux VM with Docker (`libvmm` on
+         `qemu_virt_aarch64`, Alpine 3.24 `aarch64` + `dockerd 29.9.3` running; `9pd` and TCG
+         performance tuning pending)
    - [ ] The verification argument: today's kernel (x86_64, MCS, VT-x) is outside seL4's proofs.
          Options to weigh: a multikernel (one single-core seL4 per core, its own memory and
          devices, shared memory and IPIs between them; a "system" instance with fs, net, the

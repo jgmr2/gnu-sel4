@@ -124,13 +124,14 @@ syscall_names.h: $(MUSL_SRC)/arch/x86_64/bits/syscall.h.in
 SPLEEN := $(TP)/spleen/spleen-8x16.bdf
 font_spleen.h: $(SPLEEN) $(POSIX)/tools/bdf2c.py
 	python3 $(POSIX)/tools/bdf2c.py $< $@
-console_%.o: $(POSIX)/console/%.c $(POSIX)/console/term.h font_spleen.h
-	$(CC) $(CFLAGS) $(FBCON_FLAGS) -I. -c $< -o $@
-fbcon.elf: console_fbcon.o console_term.o
+console_%.o: $(POSIX)/console/%.c $(POSIX)/console/term.h $(POSIX)/console/keymap.h font_spleen.h
+	$(CC) $(CFLAGS) $(FBCON_FLAGS) -I$(POSIX)/include -I. -c $< -o $@
+FBCON_OBJS := console_fbcon.o console_term.o console_keymap.o $(if $(filter aarch64,$(ARCH)),console_vinput.o)
+fbcon.elf: $(FBCON_OBJS)
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 # --- POSIX server: dispatch + processes + terminal + VFS ---
-SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_unix clock bridge mem procfs cred perf memcpy
+SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_unix clock bridge mem procfs cred perf memcpy fbdev
 SERVER_DEPS := $(wildcard $(POSIX)/server/*.h) $(wildcard $(POSIX)/include/sel4posix/*.h) \
 	       syscall_nr.h syscall_names.h
 server_%.o: $(POSIX)/server/%.c $(SERVER_DEPS)
@@ -161,20 +162,36 @@ net_null.elf: net_null.o
 
 # --- virtual machine VMM (libvmm): minimal Linux VM with Docker ---
 VM := $(POSIX)/vm
+ifeq ($(ARCH),aarch64)
+VM_KERNEL := $(VM)/rootfs/out-arm64/vmlinuz
+VM_INITRD := $(VM)/rootfs/out-arm64/initramfs.cpio.gz
+VMM_FLAGS :=
+$(VM_KERNEL) $(VM_INITRD):
+	@echo "Missing ARM64 VM rootfs: run projects/gnu-sel4/vm/rootfs/build-rootfs-arm64.sh"; exit 1
+client_arm64.dtb: $(VM)/client_arm64.dts
+	dtc -I dts -O dtb -o $@ $< 2>/dev/null
+vm_images.o: $(LIBVMM)/tools/package_guest_images.S $(VM_KERNEL) $(VM_INITRD) client_arm64.dtb
+	$(CC) -c -g3 -x assembler-with-cpp -DGUEST_KERNEL_IMAGE_PATH=\"$(VM_KERNEL)\" \
+		-DGUEST_DTB_IMAGE_PATH=\"client_arm64.dtb\" -DGUEST_INITRD_IMAGE_PATH=\"$(VM_INITRD)\" \
+		-target $(TARGET) $< -o $@
+client_vmm.elf: vm_client_vmm.o vm_guest_arm64_init.o vm_virtio_vsock.o vm_images.o libvmm.a
+	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+else
 VM_KERNEL := $(VM)/rootfs/out/vmlinuz
 VM_INITRD := $(VM)/rootfs/out/initramfs.cpio.gz
 $(VM_KERNEL) $(VM_INITRD):
 	@echo "Missing the VM rootfs: run 'make vm-rootfs' on the host"; exit 1
 vm_dsdt.aml: $(VM)/virtio_pci_dsdt.dsl
 	iasl -p $@ $< >/dev/null
-vm_%.o: $(VM)/%.c $(wildcard $(VM)/*.h)
-	$(CC) $(CFLAGS) $(VMM_FLAGS) -I$(VM) -c $< -o $@
 vm_images.o: $(LIBVMM)/tools/package_guest_images.S $(VM_KERNEL) $(VM_INITRD) vm_dsdt.aml
 	$(CC) -c -g3 -x assembler-with-cpp -DGUEST_KERNEL_IMAGE_PATH=\"$(VM_KERNEL)\" \
 		-DGUEST_DSDT_AML_PATH=\"vm_dsdt.aml\" -DGUEST_INITRD_IMAGE_PATH=\"$(VM_INITRD)\" \
 		-target $(TARGET) $< -o $@
 client_vmm.elf: vm_client_vmm.o vm_guest_arch_init.o vm_virtio_vsock.o vm_images.o libvmm.a
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+endif
+vm_%.o: $(VM)/%.c $(wildcard $(VM)/*.h)
+	$(CC) $(CFLAGS) $(VMM_FLAGS) -I$(VM) -c $< -o $@
 
 # --- sysroot for programs: ported musl + runtime + sel4-cc ---
 SYSROOT := $(BUILD_DIR)/sysroot
@@ -244,6 +261,23 @@ QRCODEGEN := $(TP)/qrcodegen/c
 bin/qrlog: $(SYSROOT_READY) $(POSIX)/apps/qrlog/qrlog.c $(QRCODEGEN)/qrcodegen.c
 	mkdir -p bin
 	$(SEL4CC) -O2 -g -Wall -I$(QRCODEGEN) -o $@ $(POSIX)/apps/qrlog/qrlog.c $(QRCODEGEN)/qrcodegen.c
+WAYLAND_TP := $(if $(wildcard /work/third_party/libffi-3.4.6),/work/third_party,$(TP))
+$(SYSROOT)/lib/libffi.a: $(SYSROOT_READY) $(POSIX)/ports/wayland/build-libffi.sh
+	$(POSIX)/ports/wayland/build-libffi.sh $(WAYLAND_TP)/libffi-3.4.6 libffi $(SYSROOT)
+$(SYSROOT)/lib/libwayland-server.a: $(SYSROOT)/lib/libffi.a $(POSIX)/ports/wayland/build-wayland.sh
+	$(POSIX)/ports/wayland/build-wayland.sh $(WAYLAND_TP)/wayland-1.23.0 wayland $(SYSROOT)
+bin/wltest: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wltest/wltest.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wltest/wltest.c -lxdg-shell -lwayland-server -lwayland-client -lffi
+bin/compositor: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(wildcard $(POSIX)/apps/compositor/*.c)
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I. -I$(SYSROOT)/include -o $@ $(wildcard $(POSIX)/apps/compositor/*.c) -lxdg-shell -lwayland-server -lffi
+bin/wldemo: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wldemo/wldemo.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wldemo/wldemo.c -lxdg-shell -lwayland-client -lffi
+bin/wlterm: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I. -I$(POSIX)/console -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c -lxdg-shell -lwayland-client -lffi
 bin/%: $(SYSROOT_READY) $$(wildcard $(POSIX)/apps/%/*.c)
 	mkdir -p bin
 	$(SEL4CC) -O2 -g -Wall -I$(POSIX)/include -o $@ $(wildcard $(POSIX)/apps/$*/*.c)
@@ -391,7 +425,8 @@ licenses/.built: $(foreach l,$(LICENSE_FILES),$(lastword $(subst :, ,$(l))))
 	touch $@
 # Data trees copied to the disk: "source:destination"
 # s6-rc service sources (rootfs/etc/s6-rc), compiled at boot by /etc/rc
-DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc zsh/inst/usr/share/zsh:/usr/share/zsh vim/runtime-min:/usr/share/vim/vim92 curl/ssl:/etc/ssl/certs \
+DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc $(POSIX)/rootfs/usr/share/wayland:/usr/share/wayland \
+	      zsh/inst/usr/share/zsh:/usr/share/zsh vim/runtime-min:/usr/share/vim/vim92 curl/ssl:/etc/ssl/certs \
 	      licenses:/usr/share/licenses
 # Symlinks: "name:target". The coreutils ones come from coreutils/programs.txt
 # Linux VM commands available as native ones (bridge, like WSL interop)
@@ -486,14 +521,17 @@ $(DISK):
 	if [ -z "$(LIVE)" ] && [ "$(ARCH)" = x86_64 ] && [ -f $(POSIX)/vm/rootfs/out/vm-seed.ext4 ]; then \
 		dd if=$(POSIX)/vm/rootfs/out/vm-seed.ext4 of=$$d.tmp bs=1M seek=$$(( 1 + $(EXT2_MB) )) conv=notrunc,sparse status=none; \
 		echo "the VM's partition seeded: Alpine and Docker installed (vm/rootfs/out/vm-seed.ext4)"; \
+	elif [ -z "$(LIVE)" ] && [ "$(ARCH)" = aarch64 ] && [ -f $(POSIX)/vm/rootfs/out-arm64/vm-seed.ext4 ]; then \
+		dd if=$(POSIX)/vm/rootfs/out-arm64/vm-seed.ext4 of=$$d.tmp bs=1M seek=$$(( 1 + $(EXT2_MB) )) conv=notrunc,sparse status=none; \
+		echo "the VM's partition seeded: Alpine and Docker installed (vm/rootfs/out-arm64/vm-seed.ext4)"; \
 	fi; \
 	rm part.img; mv $$d.tmp $$d; \
 	echo "disk created: $$d (ext2 $(EXT2_MB) MiB + Docker $(DOCKER_GB) GiB, sparse)"
 
 # --- installs the programs into /bin and the system files (leaving everything else alone) ---
 # SYSFILES: files from rootfs/ that the system manages and that are updated on every build
-SYSFILES := etc/motd etc/profile etc/rc etc/zshrc etc/zprofile etc/shells \
-	    etc/resolv.conf usr/share/vim/vimrc etc/tests.sh bin/nc
+SYSFILES := etc/motd etc/profile etc/rc etc/zshrc etc/zprofile etc/zlogin etc/shells \
+	    etc/resolv.conf usr/share/vim/vimrc etc/tests.sh bin/nc bin/testall
 # INITFILES: the user's own configuration (accounts, passwords, network): installed only when
 # missing, never overwritten ("path:mode"); but always root's with that mode (a disk made by
 # mke2fs -d copies the build host's owner: /etc/passwd would belong to uid 1000 = user)
@@ -539,6 +577,7 @@ install.stamp: $(DISK) licenses/.built $(SKARNET_BUILT) $(BINS) $(foreach b,$(EX
 	     find . -type f | while read f; do f=$${f#./}; echo "rm $$dst/$$f"; echo "write $$src/$$f $$dst/$$f"; done); done; \
 	  for f in $(SYSFILES); do echo "rm /$$f"; echo "write $(POSIX)/rootfs/$$f /$$f"; \
 	    echo "sif /$$f uid 0"; echo "sif /$$f gid 0"; done; \
+	  echo "sif /bin/testall mode 0100755"; \
 	  echo "rm /etc/mtab"; echo "symlink /etc/mtab /proc/mounts"; \
 	  for i in $(INITFILES); do f=$${i%%:*}; \
 	    if debugfs -R "stat /$$f" part.img 2>&1 | grep -q "not found"; then \

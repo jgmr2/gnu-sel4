@@ -7,19 +7,25 @@
 
 IMAGES := serial_driver.elf serial_virt_tx.elf serial_virt_rx.elf timer_driver.elf \
 	  blk_driver.elf blk_virt.elf fs_ext2.elf posix_server.elf \
-	  eth_driver.elf network_virt_rx.elf network_virt_tx.elf netstack.elf netstack_copy.elf
+	  eth_driver.elf network_virt_rx.elf network_virt_tx.elf netstack.elf netstack_copy.elf \
+	  $(if $(filter yes,$(LINUX_VM)),client_vmm.elf network_copy.elf) \
+	  $(if $(filter serial,$(CONSOLE)),,fbcon.elf)
 $(IMAGES): libsddf_util_debug.a
 include $(SDDF)/drivers/timer/$(TIMER_DRIV_DIR)/timer_driver.mk
 
 # The machine's devices for sdfgen: $(DTB), from sDDF's description of QEMU's virt (its rule)
 
-$(SYSTEM_FILE): $(POSIX)/meta.py $(IMAGES) $(DTB)
+$(SYSTEM_FILE): $(POSIX)/meta.py $(IMAGES) $(DTB) $(if $(filter yes,$(LINUX_VM)),client_arm64.dtb)
 	PYTHONPATH=$(SDDF)/tools/meta:$$PYTHONPATH python3 $(POSIX)/meta.py --sddf $(SDDF) \
-		--board $(MICROKIT_BOARD) --dtb $(DTB) --output . --sdf $@
+		--board $(MICROKIT_BOARD) --dtb $(DTB) $(if $(filter yes,$(LINUX_VM)),--client-dtb client_arm64.dtb) --output . --sdf $@
 	# netstack's memory in 2 MiB pages (sdfgen has no option for it)
 	sed -i -E 's|(<memory_region name="netstack_heap" size="0x[0-9a-f]+") />|\1 page_size="0x200000" />|' $@
-	$(OBJCOPY) --update-section .device_resources=serial_driver_device_resources.data serial_driver.elf
-	$(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data serial_driver.elf
+	if [ "$(CONSOLE)" = serial ]; then \
+	  $(OBJCOPY) --update-section .device_resources=serial_driver_device_resources.data serial_driver.elf && \
+	  $(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data serial_driver.elf; \
+	else \
+	  $(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data fbcon.elf; \
+	fi
 	$(OBJCOPY) --update-section .serial_virt_rx_config=serial_virt_rx.data serial_virt_rx.elf
 	$(OBJCOPY) --update-section .serial_virt_tx_config=serial_virt_tx.data serial_virt_tx.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_posix_server.data posix_server.elf
@@ -38,3 +44,10 @@ $(SYSTEM_FILE): $(POSIX)/meta.py $(IMAGES) $(DTB)
 	$(OBJCOPY) --update-section .net_client_config=net_client_netstack.data netstack.elf
 	$(OBJCOPY) --update-section .timer_client_config=timer_client_netstack.data netstack.elf
 	$(OBJCOPY) --update-section .net_copy_config=net_copy_netstack_net_copier.data netstack_copy.elf
+ifeq ($(LINUX_VM),yes)
+	$(OBJCOPY) --update-section .serial_client_config=serial_client_CLIENT_VMM.data client_vmm.elf
+	$(OBJCOPY) --update-section .blk_client_config=blk_client_CLIENT_VMM.data client_vmm.elf
+	$(OBJCOPY) --update-section .net_client_config=net_client_CLIENT_VMM.data client_vmm.elf
+	$(OBJCOPY) --update-section .vmm_config=vmm_CLIENT_VMM.data client_vmm.elf
+	$(OBJCOPY) --update-section .net_copy_config=net_copy_vm_net_copier.data network_copy.elf
+endif

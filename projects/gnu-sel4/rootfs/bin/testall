@@ -1,0 +1,32 @@
+#!/bin/sh
+# /bin/testall: suite rápida para verificar todas las funcionalidades base, Fase 0b, 1b y 2.
+set -u
+ok=0
+fail=0
+LOG="/tmp/testall.$$.out"
+
+run_test() {
+    name=$1; shift
+    printf '%-14s ... ' "$name"
+    if "$@" >"$LOG" 2>&1; then
+        echo "OK"
+        ok=$((ok + 1))
+    else
+        echo "FAIL"
+        cat "$LOG"
+        fail=$((fail + 1))
+    fi
+    rm -f "$LOG"
+}
+
+run_test "proctest"   proctest
+run_test "phase1test" phase1test
+run_test "ptytest"    ptytest
+run_test "jobtest"    jobtest
+run_test "filetest"   filetest
+run_test "fbtest"     fbtest
+run_test "wltest"     wltest
+
+echo "=============================="
+echo "Resultado: $ok OK, $fail FAIL"
+[ "$fail" -eq 0 ]

@@ -1,0 +1,2922 @@
+{
+  "local": {
+    "nota": "LOCAL: cambios en ARM64 (qemu-arm) sin commit/push hasta visto bueno.",
+    "desde_commit": "65df881 feat(posix): AF_UNIX SOCK_SEQPACKET y /dev/shm (Fase 1b Wayland)",
+    "diff_stat": [
+      "README.md                                 |  20 +--",
+      " TODO.md                                   |  30 ++--",
+      " projects/gnu-sel4/Makefile                |  10 +-",
+      " projects/gnu-sel4/console/fbcon.c         | 254 +++++++++++++++++-------------",
+      " projects/gnu-sel4/meta.py                 |  86 +++++++++-",
+      " projects/gnu-sel4/rootfs/dev/shm/.keep    |   1 +",
+      " projects/gnu-sel4/rootfs/etc/group        |   3 +-",
+      " projects/gnu-sel4/rootfs/etc/passwd       |   1 +",
+      " projects/gnu-sel4/rootfs/etc/rc           |   4 +",
+      " projects/gnu-sel4/rootfs/etc/shadow       |   1 +",
+      " projects/gnu-sel4/rootfs/etc/sudoers      |   2 +",
+      " projects/gnu-sel4/rootfs/etc/tests.sh     |  17 +-",
+      " projects/gnu-sel4/rootfs/etc/zshrc        |   8 +-",
+      " projects/gnu-sel4/runtime/syscall.c       |  53 ++++++-",
+      " projects/gnu-sel4/server/posix_server.c   |   1 +",
+      " projects/gnu-sel4/server/proc.c           |   1 +",
+      " projects/gnu-sel4/server/server.h         |   5 +-",
+      " projects/gnu-sel4/server/tty.c            |   3 +-",
+      " projects/gnu-sel4/server/vfs.c            |  46 +++++-",
+      " projects/gnu-sel4/server/vfs.h            |  27 +++-",
+      " projects/gnu-sel4/server/vfs_evfd.c       |  72 +++++++++",
+      " projects/gnu-sel4/system-arm.mk           |  23 ++-",
+      " projects/gnu-sel4/system.mk               |  57 +++++--",
+      " projects/gnu-sel4/timer/hpet_timer.c      |   3 +-",
+      " projects/gnu-sel4/tools/test/smoke-arm.sh |   2 +-",
+      " projects/gnu-sel4/tools/web/run.sh        |   4 +-",
+      " projects/gnu-sel4/vm/rootfs/overlay/init  |   7 +-",
+      " projects/gnu-sel4/vm/virtio_vsock.c       |  19 +++",
+      " projects/gnu-sel4/vm/virtio_vsock.h       |   3 +",
+      " 29 files changed, 578 insertions(+), 185 deletions(-)"
+    ],
+    "untracked": [
+      "contexto_indice.json",
+      "hotreload.sh",
+      "live.log",
+      "projects/gnu-sel4/apps/compositor/compositor.c",
+      "projects/gnu-sel4/apps/compositor/compositor.h",
+      "projects/gnu-sel4/apps/compositor/proto.c",
+      "projects/gnu-sel4/apps/compositor/render.c",
+      "projects/gnu-sel4/apps/fbtest/fbtest.c",
+      "projects/gnu-sel4/apps/wldemo/wldemo.c",
+      "projects/gnu-sel4/apps/wlterm/wlterm.c",
+      "projects/gnu-sel4/apps/wltest/wltest.c",
+      "projects/gnu-sel4/console/keymap.c",
+      "projects/gnu-sel4/console/keymap.h",
+      "projects/gnu-sel4/console/vinput.c",
+      "projects/gnu-sel4/console/vinput.h",
+      "projects/gnu-sel4/include/sel4posix/fbcon_ipc.h",
+      "projects/gnu-sel4/ports/wayland/build-libffi.sh",
+      "projects/gnu-sel4/ports/wayland/build-wayland.sh",
+      "projects/gnu-sel4/ports/wayland/gen/wayland-client-protocol.h",
+      "projects/gnu-sel4/ports/wayland/gen/wayland-protocol.c",
+      "projects/gnu-sel4/ports/wayland/gen/wayland-server-protocol.h",
+      "projects/gnu-sel4/ports/wayland/gen/xdg-shell-client-protocol.h",
+      "projects/gnu-sel4/ports/wayland/gen/xdg-shell-protocol.c",
+      "projects/gnu-sel4/ports/wayland/gen/xdg-shell-server-protocol.h",
+      "projects/gnu-sel4/rootfs/bin/testall",
+      "projects/gnu-sel4/rootfs/etc/zlogin",
+      "projects/gnu-sel4/rootfs/usr/share/wayland/latam.xkb",
+      "projects/gnu-sel4/server/fbdev.c",
+      "projects/gnu-sel4/tools/web/tcp-fwd.py",
+      "projects/gnu-sel4/vm/client_arm64.dts",
+      "projects/gnu-sel4/vm/guest_arm64_init.c",
+      "projects/gnu-sel4/vm/rootfs/build-rootfs-arm64.sh",
+      "projects/gnu-sel4/vm/rootfs/build-seed-arm64.sh",
+      "projects/gnu-sel4/vm/rootfs/out-arm64/initramfs.cpio.gz",
+      "projects/gnu-sel4/vm/rootfs/out-arm64/sel4-agent",
+      "projects/gnu-sel4/vm/rootfs/out-arm64/vmlinuz",
+      "token_log.tsv",
+      "tools/index_context.py",
+      "tools/prompts_log.jsonl"
+    ],
+    "prompts": [
+      {
+        "ts": "2026-12-02T16:08:39.859112+00:00",
+        "prompt": "Fases 0b, 1b, 2 y 3 en ARM64 local",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T16:18:23.281386+00:00",
+        "prompt": "Fase 4: terminal nativa Wayland (wlterm) reutilizando term.c y keymap.c",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T16:38:43.835985+00:00",
+        "prompt": "Fix compositor fb_var stack overwrite y wlterm POLLHUP",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T17:22:07.646252+00:00",
+        "prompt": "Fix wlterm spawn_shell after configure y clear on exit",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T17:28:54.981617+00:00",
+        "prompt": "Ventanas arrastrables/cerrables y auto-login al escritorio Wayland",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T17:38:06.964719+00:00",
+        "prompt": "Mover arranque grafico a /etc/zlogin",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T18:29:09.621713+00:00",
+        "prompt": "Fix fbdev_flush shm id 0 bug (1-based f->ino)",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T18:33:56.017723+00:00",
+        "prompt": "compinit -C -u y configure inicial de ventana completa",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T19:24:28.796308+00:00",
+        "prompt": "Fix pty_master_read O_NONBLOCK in posix_server so wlterm shows zsh prompt",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T20:23:33.520276+00:00",
+        "prompt": "Port CLIENT_VMM and Alpine/Docker aarch64 VM to qemu-arm and verify linux uname -a",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T20:45:01.096949+00:00",
+        "prompt": "Clean unused AI files and run ARM64 testall + network/9pd verification",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T20:49:14.439195+00:00",
+        "prompt": "Update TODO.md and README.md with current ARM64 state",
+        "scope": "local"
+      },
+      {
+        "ts": "2026-12-02T21:17:56.607422+00:00",
+        "prompt": "Build latitude7390 live ISO with photo-friendly diagnostics and Wayland parity",
+        "scope": "local"
+      }
+    ]
+  },
+  "generated_at": "2026-12-02T21:18:06.675510+00:00",
+  "git": {
+    "branch": "main",
+    "last_commit": "65df881 feat(posix): AF_UNIX SOCK_SEQPACKET y /dev/shm (Fase 1b Wayland)",
+    "last_commit_files": [
+      "M\tTODO.md",
+      "A\tprojects/gnu-sel4/rootfs/dev/shm/.keep",
+      "M\tprojects/gnu-sel4/server/vfs_unix.c",
+      "M\tprojects/gnu-sel4/system.mk"
+    ],
+    "changed_files": [
+      "M README.md",
+      " M TODO.md",
+      " M projects/gnu-sel4/Makefile",
+      " M projects/gnu-sel4/console/fbcon.c",
+      " M projects/gnu-sel4/meta.py",
+      " M projects/gnu-sel4/rootfs/dev/shm/.keep",
+      " M projects/gnu-sel4/rootfs/etc/group",
+      " M projects/gnu-sel4/rootfs/etc/passwd",
+      " M projects/gnu-sel4/rootfs/etc/rc",
+      " M projects/gnu-sel4/rootfs/etc/shadow",
+      " M projects/gnu-sel4/rootfs/etc/sudoers",
+      " M projects/gnu-sel4/rootfs/etc/tests.sh",
+      " M projects/gnu-sel4/rootfs/etc/zshrc",
+      " M projects/gnu-sel4/runtime/syscall.c",
+      " M projects/gnu-sel4/server/posix_server.c",
+      " M projects/gnu-sel4/server/proc.c",
+      " M projects/gnu-sel4/server/server.h",
+      " M projects/gnu-sel4/server/tty.c",
+      " M projects/gnu-sel4/server/vfs.c",
+      " M projects/gnu-sel4/server/vfs.h",
+      " M projects/gnu-sel4/server/vfs_evfd.c",
+      " M projects/gnu-sel4/system-arm.mk",
+      " M projects/gnu-sel4/system.mk",
+      " M projects/gnu-sel4/timer/hpet_timer.c",
+      " M projects/gnu-sel4/tools/test/smoke-arm.sh",
+      " M projects/gnu-sel4/tools/web/run.sh",
+      " M projects/gnu-sel4/vm/rootfs/overlay/init",
+      " M projects/gnu-sel4/vm/virtio_vsock.c",
+      " M projects/gnu-sel4/vm/virtio_vsock.h",
+      "?? contexto_indice.json",
+      "?? hotreload.sh",
+      "?? live.log",
+      "?? projects/gnu-sel4/apps/compositor/",
+      "?? projects/gnu-sel4/apps/fbtest/",
+      "?? projects/gnu-sel4/apps/wldemo/",
+      "?? projects/gnu-sel4/apps/wlterm/",
+      "?? projects/gnu-sel4/apps/wltest/",
+      "?? projects/gnu-sel4/console/keymap.c",
+      "?? projects/gnu-sel4/console/keymap.h",
+      "?? projects/gnu-sel4/console/vinput.c",
+      "?? projects/gnu-sel4/console/vinput.h",
+      "?? projects/gnu-sel4/include/sel4posix/fbcon_ipc.h",
+      "?? projects/gnu-sel4/ports/wayland/",
+      "?? projects/gnu-sel4/rootfs/bin/testall",
+      "?? projects/gnu-sel4/rootfs/etc/zlogin",
+      "?? projects/gnu-sel4/rootfs/usr/share/wayland/",
+      "?? projects/gnu-sel4/server/fbdev.c",
+      "?? projects/gnu-sel4/tools/web/tcp-fwd.py",
+      "?? projects/gnu-sel4/vm/client_arm64.dts",
+      "?? projects/gnu-sel4/vm/guest_arm64_init.c",
+      "?? projects/gnu-sel4/vm/rootfs/build-rootfs-arm64.sh",
+      "?? projects/gnu-sel4/vm/rootfs/build-seed-arm64.sh",
+      "?? projects/gnu-sel4/vm/rootfs/out-arm64/",
+      "?? token_log.tsv",
+      "?? tools/"
+    ]
+  },
+  "recent_prompts": [
+    {
+      "ts": "2026-12-02T16:08:39.859112+00:00",
+      "prompt": "Fases 0b, 1b, 2 y 3 en ARM64 local",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T16:18:23.281386+00:00",
+      "prompt": "Fase 4: terminal nativa Wayland (wlterm) reutilizando term.c y keymap.c",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T16:38:43.835985+00:00",
+      "prompt": "Fix compositor fb_var stack overwrite y wlterm POLLHUP",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T17:22:07.646252+00:00",
+      "prompt": "Fix wlterm spawn_shell after configure y clear on exit",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T17:28:54.981617+00:00",
+      "prompt": "Ventanas arrastrables/cerrables y auto-login al escritorio Wayland",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T17:38:06.964719+00:00",
+      "prompt": "Mover arranque grafico a /etc/zlogin",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T18:29:09.621713+00:00",
+      "prompt": "Fix fbdev_flush shm id 0 bug (1-based f->ino)",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T18:33:56.017723+00:00",
+      "prompt": "compinit -C -u y configure inicial de ventana completa",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T19:24:28.796308+00:00",
+      "prompt": "Fix pty_master_read O_NONBLOCK in posix_server so wlterm shows zsh prompt",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T20:23:33.520276+00:00",
+      "prompt": "Port CLIENT_VMM and Alpine/Docker aarch64 VM to qemu-arm and verify linux uname -a",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T20:45:01.096949+00:00",
+      "prompt": "Clean unused AI files and run ARM64 testall + network/9pd verification",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T20:49:14.439195+00:00",
+      "prompt": "Update TODO.md and README.md with current ARM64 state",
+      "scope": "local"
+    },
+    {
+      "ts": "2026-12-02T21:17:56.607422+00:00",
+      "prompt": "Build latitude7390 live ISO with photo-friendly diagnostics and Wayland parity",
+      "scope": "local"
+    }
+  ],
+  "gh_recent_runs": [],
+  "files": [
+    {
+      "path": "TODO.md",
+      "lines": 666,
+      "bytes": 56079,
+      "symbols": []
+    },
+    {
+      "path": "dev.sh",
+      "lines": 36,
+      "bytes": 1360,
+      "symbols": []
+    },
+    {
+      "path": "fetch-deps.sh",
+      "lines": 147,
+      "bytes": 5875,
+      "symbols": []
+    },
+    {
+      "path": "hotreload.sh",
+      "lines": 47,
+      "bytes": 1675,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/Makefile",
+      "lines": 170,
+      "bytes": 9256,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/apps/9pd/9pd.c",
+      "lines": 505,
+      "bytes": 17823,
+      "symbols": [
+        "g8",
+        "g16",
+        "g32",
+        "g64",
+        "gstr",
+        "memcpy",
+        "p8",
+        "p16",
+        "p32",
+        "p64",
+        "pstr",
+        "begin",
+        "pqid",
+        "become",
+        "fid_get",
+        "fid_new",
+        "snprintf",
+        "fid_free",
+        "join",
+        "handle",
+        "NEED_FID",
+        "closedir",
+        "send_bytes",
+        "main",
+        "fprintf",
+        "memmove"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/asynctest/asynctest.c",
+      "lines": 117,
+      "bytes": 4026,
+      "symbols": [
+        "busy_handler",
+        "write",
+        "getpid",
+        "handler",
+        "loop_until_signal",
+        "main",
+        "signal",
+        "usleep",
+        "kill",
+        "CHECK",
+        "setitimer",
+        "pipe",
+        "close",
+        "_exit",
+        "waitpid",
+        "printf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/compositor/compositor.c",
+      "lines": 202,
+      "bytes": 7482,
+      "symbols": [
+        "now_ms",
+        "clock_gettime",
+        "cycle_focus",
+        "handle_kbd",
+        "render_layout",
+        "proto_send_key",
+        "handle_mouse",
+        "ep_add",
+        "epoll_ctl",
+        "main",
+        "setenv",
+        "proto_init",
+        "timerfd_settime",
+        "render_frame",
+        "proto_send_frames",
+        "close",
+        "render_cleanup",
+        "wl_display_destroy"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/compositor/compositor.h",
+      "lines": 78,
+      "bytes": 1944,
+      "symbols": [
+        "render_init",
+        "render_cleanup",
+        "render_layout",
+        "render_frame",
+        "proto_init",
+        "proto_send_frames",
+        "proto_send_key",
+        "proto_send_pointer"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/compositor/proto.c",
+      "lines": 304,
+      "bytes": 13985,
+      "symbols": [
+        "win_for_surface",
+        "surf_destroy",
+        "surf_attach",
+        "surf_damage",
+        "cb_destroy",
+        "wl_list_remove",
+        "free",
+        "surf_frame",
+        "wl_resource_set_implementation",
+        "wl_list_insert",
+        "surf_commit",
+        "render_layout",
+        "surf_noop",
+        "surf_buf_t",
+        "surf_offset",
+        "on_surf_destroy",
+        "wl_list_for_each_safe",
+        "comp_create_surface",
+        "wl_list_init",
+        "comp_create_region",
+        "bind_compositor",
+        "tl_destroy",
+        "tl_set_title",
+        "tl_noop_res",
+        "tl_noop_str",
+        "tl_noop_2i",
+        "tl_noop_0",
+        "tl_noop_u",
+        "tl_resize",
+        "tl_winmenu",
+        "tl_fs",
+        "on_tl_destroy",
+        "xs_destroy",
+        "xs_get_tl",
+        "wl_array_init",
+        "xdg_toplevel_send_configure",
+        "wl_array_release",
+        "xdg_surface_send_configure",
+        "xs_get_popup",
+        "xs_geom"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/compositor/render.c",
+      "lines": 222,
+      "bytes": 7699,
+      "symbols": [
+        "fill_rect",
+        "glyph",
+        "draw_text",
+        "draw_cursor",
+        "render_init",
+        "render_cleanup",
+        "ioctl",
+        "munmap",
+        "render_layout",
+        "wl_array_init",
+        "xdg_toplevel_send_configure",
+        "wl_array_release",
+        "xdg_surface_send_configure",
+        "blit_surface",
+        "wl_shm_buffer_begin_access",
+        "wl_shm_buffer_end_access",
+        "render_frame",
+        "snprintf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/fbtest/fbtest.c",
+      "lines": 90,
+      "bytes": 3645,
+      "symbols": [
+        "main",
+        "ioctl",
+        "munmap",
+        "close",
+        "snprintf",
+        "sigemptyset",
+        "sigaddset",
+        "sigprocmask",
+        "kill",
+        "printf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/filetest/filetest.c",
+      "lines": 179,
+      "bytes": 7872,
+      "symbols": [
+        "ls",
+        "printf",
+        "snprintf",
+        "closedir",
+        "main",
+        "CHECK",
+        "fclose",
+        "fputs",
+        "close",
+        "statvfs",
+        "unlink",
+        "_exit",
+        "memset",
+        "waitpid"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/init/init.c",
+      "lines": 70,
+      "bytes": 2473,
+      "symbols": [
+        "prompt",
+        "run",
+        "setsid",
+        "execv",
+        "perror",
+        "_exit",
+        "main",
+        "snprintf",
+        "sleep"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/jobtest/jobtest.c",
+      "lines": 119,
+      "bytes": 4322,
+      "symbols": [
+        "wait_for",
+        "usleep",
+        "proc_state",
+        "snprintf",
+        "close",
+        "main",
+        "printf",
+        "_exit",
+        "CHECK",
+        "kill",
+        "pipe",
+        "setsid",
+        "setpgid",
+        "tcsetpgrp",
+        "write",
+        "waitpid",
+        "read"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/limittest/limittest.c",
+      "lines": 99,
+      "bytes": 3354,
+      "symbols": [
+        "child_status",
+        "waitpid",
+        "nofile",
+        "_exit",
+        "raise_hard",
+        "getrlimit",
+        "address_space",
+        "nproc",
+        "main",
+        "CHECK",
+        "printf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/linux/linux.c",
+      "lines": 157,
+      "bytes": 4973,
+      "symbols": [
+        "restore_tty",
+        "send_rec",
+        "forward_signal",
+        "write_all",
+        "main",
+        "memcpy",
+        "tcsetattr",
+        "atexit",
+        "sigaction",
+        "perror",
+        "fprintf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/login/login.c",
+      "lines": 130,
+      "bytes": 4858,
+      "symbols": [
+        "read_line",
+        "fputs",
+        "fflush",
+        "tcsetattr",
+        "hash_of",
+        "password_ok",
+        "become",
+        "exit",
+        "clearenv",
+        "setenv",
+        "snprintf",
+        "execl",
+        "perror",
+        "main",
+        "gethostname",
+        "memset",
+        "sleep",
+        "puts"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/mount/mount.c",
+      "lines": 40,
+      "bytes": 1647,
+      "symbols": [
+        "system",
+        "them",
+        "fclose",
+        "fprintf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/netcfg/netcfg.c",
+      "lines": 127,
+      "bytes": 4491,
+      "symbols": [
+        "status",
+        "ip_prefix",
+        "snprintf",
+        "apply",
+        "close",
+        "present",
+        "show",
+        "fclose",
+        "parse_static",
+        "main",
+        "usage"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/nettest/nettest.c",
+      "lines": 136,
+      "bytes": 4856,
+      "symbols": [
+        "check",
+        "serve",
+        "setsockopt",
+        "printf",
+        "fflush",
+        "write",
+        "close",
+        "main",
+        "_exit",
+        "read",
+        "inet_ntop",
+        "freeaddrinfo"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/passwd/passwd.c",
+      "lines": 142,
+      "bytes": 5647,
+      "symbols": [
+        "password",
+        "crypt",
+        "set_hash",
+        "fprintf",
+        "fputs",
+        "fclose",
+        "unlink",
+        "ask",
+        "chpasswd",
+        "main",
+        "snprintf",
+        "memset"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/perfstat/perfstat.c",
+      "lines": 88,
+      "bytes": 2993,
+      "symbols": [
+        "load",
+        "fclose",
+        "by_time",
+        "show",
+        "printf",
+        "main",
+        "clock_gettime",
+        "perror",
+        "_exit",
+        "waitpid",
+        "fflush",
+        "fprintf",
+        "WIFEXITED"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/phase1test/phase1test.c",
+      "lines": 238,
+      "bytes": 9772,
+      "symbols": [
+        "check",
+        "ms_since",
+        "clock_gettime",
+        "main",
+        "pipe",
+        "write",
+        "read",
+        "epoll_ctl",
+        "timerfd_settime",
+        "printf",
+        "usleep",
+        "timerfd_gettime",
+        "_exit",
+        "waitpid",
+        "close",
+        "unlink",
+        "strcpy",
+        "memcpy",
+        "memset",
+        "socketpair",
+        "munmap",
+        "sendmsg"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/poweroff/poweroff.c",
+      "lines": 74,
+      "bytes": 2593,
+      "symbols": [
+        "on_alarm",
+        "run",
+        "_exit",
+        "sigaction",
+        "alarm",
+        "kill",
+        "waitpid",
+        "main",
+        "fflush",
+        "signal",
+        "sleep",
+        "sync",
+        "reboot",
+        "perror"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/proctest/proctest.c",
+      "lines": 115,
+      "bytes": 3857,
+      "symbols": [
+        "fflush",
+        "on_usr1",
+        "on_chld",
+        "main",
+        "printf",
+        "CHECK",
+        "waitpid",
+        "execv",
+        "_exit",
+        "memset",
+        "close",
+        "pipe",
+        "execl",
+        "fclose",
+        "signal",
+        "kill"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/ptytest/ptytest.c",
+      "lines": 151,
+      "bytes": 5615,
+      "symbols": [
+        "read_some",
+        "main",
+        "CHECK",
+        "write",
+        "tcgetattr",
+        "cfmakeraw",
+        "tcsetattr",
+        "close",
+        "printf",
+        "pipe",
+        "setsid",
+        "signal",
+        "read",
+        "open",
+        "usleep"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/qrlog/qrlog.c",
+      "lines": 86,
+      "bytes": 3391,
+      "symbols": [
+        "show",
+        "printf",
+        "fputs",
+        "main",
+        "fclose",
+        "memcpy",
+        "snprintf",
+        "fflush"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/resize/resize.c",
+      "lines": 53,
+      "bytes": 1809,
+      "symbols": [
+        "main",
+        "tcsetattr",
+        "write",
+        "ioctl"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/shelltest/shelltest.c",
+      "lines": 113,
+      "bytes": 3715,
+      "symbols": [
+        "check",
+        "expect",
+        "type",
+        "run",
+        "setenv",
+        "execv",
+        "_exit",
+        "usleep",
+        "close",
+        "kill",
+        "waitpid",
+        "main",
+        "printf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/usertest/usertest.c",
+      "lines": 116,
+      "bytes": 6148,
+      "symbols": [
+        "fflush",
+        "main",
+        "getresuid",
+        "printf",
+        "CHECK",
+        "mkdir",
+        "chmod",
+        "close",
+        "waitpid",
+        "_exit",
+        "unlink"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/wldemo/wldemo.c",
+      "lines": 106,
+      "bytes": 4092,
+      "symbols": [
+        "draw_buf",
+        "munmap",
+        "close",
+        "wl_shm_pool_destroy",
+        "wl_surface_attach",
+        "wl_surface_damage_buffer",
+        "wl_surface_commit",
+        "xs_cfg",
+        "xdg_surface_ack_configure",
+        "tl_cfg",
+        "tl_close",
+        "wm_ping",
+        "reg_global",
+        "xdg_wm_base_add_listener",
+        "reg_rem",
+        "main",
+        "wl_registry_add_listener",
+        "wl_display_roundtrip",
+        "xdg_surface_add_listener",
+        "xdg_toplevel_add_listener",
+        "xdg_toplevel_set_title"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/wlterm/wlterm.c",
+      "lines": 269,
+      "bytes": 10866,
+      "symbols": [
+        "glyph",
+        "fb_draw_cell",
+        "term_reply",
+        "on_pty_write",
+        "alloc_buffer",
+        "wl_shm_pool_destroy",
+        "close",
+        "ioctl",
+        "term_render",
+        "present",
+        "wl_surface_attach",
+        "wl_surface_damage_buffer",
+        "wl_surface_commit",
+        "kbd_keymap",
+        "kbd_enter",
+        "kbd_leave",
+        "kbd_key",
+        "keymap_evdev_key",
+        "kbd_mods",
+        "kbd_rep",
+        "seat_caps",
+        "wl_keyboard_add_listener",
+        "seat_name",
+        "spawn_shell",
+        "xs_cfg",
+        "xdg_surface_ack_configure",
+        "tl_cfg",
+        "tl_close",
+        "wm_ping",
+        "reg_global",
+        "reg_rem",
+        "wlog",
+        "dup2",
+        "setenv",
+        "execl",
+        "_exit",
+        "fcntl",
+        "main",
+        "wl_registry_add_listener",
+        "wl_display_roundtrip"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/wltest/wltest.c",
+      "lines": 135,
+      "bytes": 4926,
+      "symbols": [
+        "wm_pong",
+        "reg_global",
+        "xdg_wm_base_add_listener",
+        "reg_remove",
+        "srv_pong",
+        "srv_destroy",
+        "srv_get_xdg_surface",
+        "srv_create_pos",
+        "bind_wm",
+        "wl_resource_set_implementation",
+        "xdg_wm_base_send_ping",
+        "run_client",
+        "wl_registry_add_listener",
+        "wl_display_roundtrip",
+        "wl_buffer_destroy",
+        "wl_shm_pool_destroy",
+        "munmap",
+        "close",
+        "xdg_wm_base_destroy",
+        "wl_shm_destroy",
+        "wl_registry_destroy",
+        "wl_display_disconnect",
+        "main",
+        "_exit",
+        "wl_display_init_shm",
+        "wl_global_create",
+        "wl_display_flush_clients",
+        "wl_display_destroy",
+        "printf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/archive/qemu-wasm/build-qemu-wasm.sh",
+      "lines": 41,
+      "bytes": 2864,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/archive/qemu-wasm/make-site.sh",
+      "lines": 35,
+      "bytes": 2010,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/archive/qemu-wasm/make-snapshot.sh",
+      "lines": 61,
+      "bytes": 3306,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/console/fbcon.c",
+      "lines": 311,
+      "bytes": 10047,
+      "symbols": [
+        "vbe",
+        "display_init",
+        "volatile",
+        "glyph",
+        "fb_draw_cell",
+        "send",
+        "serial_enqueue",
+        "term_reply",
+        "flush_rx",
+        "tx_drain",
+        "term_input",
+        "microkit_notify",
+        "on_vt_switch",
+        "term_render",
+        "i8042_wait_write",
+        "i8042_wait_read",
+        "ps2_mouse_byte",
+        "fbcon_ring_push",
+        "kbd_irq",
+        "kbd_init",
+        "microkit_x86_ioport_write_8",
+        "microkit_x86_ioport_read_8",
+        "on_vinput_ev",
+        "init",
+        "serial_queue_init",
+        "keymap_set_callbacks",
+        "term_init",
+        "vinput_init",
+        "notified",
+        "vinput_irq",
+        "microkit_irq_ack"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/keymap.c",
+      "lines": 238,
+      "bytes": 8701,
+      "symbols": [
+        "keymap_set_callbacks",
+        "keymap_set_layout",
+        "keymap_get_layout",
+        "emit",
+        "emit_str",
+        "emit_utf8",
+        "apply_dead",
+        "handle_scancode",
+        "keymap_ps2_scancode",
+        "keymap_evdev_key"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/keymap.h",
+      "lines": 29,
+      "bytes": 794,
+      "symbols": [
+        "void",
+        "keymap_set_callbacks",
+        "keymap_set_layout",
+        "keymap_get_layout",
+        "keymap_ps2_scancode",
+        "keymap_evdev_key"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/term.c",
+      "lines": 496,
+      "bytes": 16817,
+      "symbols": [
+        "pal256",
+        "term_app_cursor",
+        "pen_fg",
+        "blank",
+        "scroll_up",
+        "memmove",
+        "scroll_down",
+        "clamp",
+        "index_down",
+        "index_up",
+        "put_char",
+        "reset",
+        "save_cursor",
+        "restore_cursor",
+        "alt_screen",
+        "reply",
+        "put_num",
+        "sgr",
+        "set_mode",
+        "csi",
+        "clear_cells",
+        "control",
+        "byte",
+        "term_input",
+        "term_init",
+        "memset",
+        "term_render",
+        "fb_draw_cell"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/term.h",
+      "lines": 24,
+      "bytes": 922,
+      "symbols": [
+        "term_init",
+        "term_input",
+        "term_render",
+        "term_app_cursor",
+        "term_reply",
+        "fb_draw_cell"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/vinput.c",
+      "lines": 124,
+      "bytes": 4628,
+      "symbols": [
+        "r32",
+        "w32",
+        "mb",
+        "vinput_init",
+        "vinput_irq"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/console/vinput.h",
+      "lines": 18,
+      "bytes": 485,
+      "symbols": [
+        "eventq",
+        "vinput_init",
+        "vinput_irq"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/fs/ext2/fs_ext2.c",
+      "lines": 2325,
+      "bytes": 89672,
+      "symbols": [
+        "wasmkit_now_ns",
+        "tsc",
+        "volatile",
+        "now",
+        "_Static_assert",
+        "slot_data",
+        "ram_copy",
+        "memcpy",
+        "stage_data",
+        "hash_of",
+        "lru_unlink",
+        "lru_push_front",
+        "hash_remove",
+        "cache_init",
+        "batch_begin",
+        "batch_add",
+        "batch_end",
+        "blk_io",
+        "bg_response",
+        "ra_response",
+        "take_response",
+        "blk_dequeue_resp",
+        "batch_wait_all",
+        "sddf_notify",
+        "sort_by_block",
+        "write_slots",
+        "bg_issue",
+        "pending",
+        "ra_wait",
+        "ra_wait_slot",
+        "lru_push_back",
+        "group_take",
+        "ones",
+        "bg_poll",
+        "bg_wait",
+        "flush_sync",
+        "flush_dirty_",
+        "flush_dirty",
+        "cache_slot_find",
+        "cache_slot"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/bridge.h",
+      "lines": 62,
+      "bytes": 2519,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/fbcon_ipc.h",
+      "lines": 87,
+      "bytes": 2359,
+      "symbols": [
+        "fbcon_ring_push",
+        "__atomic_store_n",
+        "fbcon_ring_pop",
+        "fbcon_ring_empty"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/fs_protocol.h",
+      "lines": 99,
+      "bytes": 4731,
+      "symbols": [
+        "groups"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/net_protocol.h",
+      "lines": 67,
+      "bytes": 3328,
+      "symbols": [
+        "ABI"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/procmem.h",
+      "lines": 87,
+      "bytes": 4390,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/include/sel4posix/protocol.h",
+      "lines": 65,
+      "bytes": 3141,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/meta.py",
+      "lines": 454,
+      "bytes": 28059,
+      "symbols": [
+        "add_region",
+        "server_cspace",
+        "generate_arm",
+        "generate"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/microkit/build-tool.sh",
+      "lines": 15,
+      "bytes": 683,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/port-musl.sh",
+      "lines": 75,
+      "bytes": 3333,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/atomic_arch.h",
+      "lines": 20,
+      "bytes": 409,
+      "symbols": [
+        "a_cas",
+        "a_barrier",
+        "a_crash"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/bits/float.h",
+      "lines": 17,
+      "bytes": 472,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/bits/setjmp.h",
+      "lines": 2,
+      "bytes": 41,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/bits/signal.h",
+      "lines": 87,
+      "bytes": 1984,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/bits/user.h",
+      "lines": 37,
+      "bytes": 757,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/crt_arch.h",
+      "lines": 2,
+      "bytes": 98,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/kstat.h",
+      "lines": 28,
+      "bytes": 653,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/pthread_arch.h",
+      "lines": 10,
+      "bytes": 251,
+      "symbols": [
+        "__get_tp"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/arch/reloc.h",
+      "lines": 5,
+      "bytes": 118,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/src/setjmp/rt.c",
+      "lines": 78,
+      "bytes": 2273,
+      "symbols": [
+        "getTempRet0",
+        "setTempRet0",
+        "saveSetjmp",
+        "testSetjmp",
+        "__wasm_setjmp",
+        "__wasm_setjmp_test",
+        "__wasm_longjmp",
+        "__builtin_wasm_throw",
+        "longjmp",
+        "__builtin_unreachable",
+        "_longjmp"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/src/thread/__set_thread_area.c",
+      "lines": 12,
+      "bytes": 195,
+      "symbols": [
+        "__set_thread_area"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/musl/wasm32/src/thread/__unmapself.c",
+      "lines": 8,
+      "bytes": 177,
+      "symbols": [
+        "__unmapself"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/compat/fstack_host.h",
+      "lines": 10,
+      "bytes": 294,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/net/compat/sys/queue.h",
+      "lines": 19,
+      "bytes": 888,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/net/dhcp.c",
+      "lines": 232,
+      "bytes": 7905,
+      "symbols": [
+        "ip_checksum",
+        "opt",
+        "memcpy",
+        "send",
+        "memset",
+        "dhcp_send_frame",
+        "parse_options",
+        "dhcp_input",
+        "dhcp_bound",
+        "dhcp_tick",
+        "dhcp_stop",
+        "dhcp_start"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/dhcp.h",
+      "lines": 27,
+      "bytes": 1031,
+      "symbols": [
+        "dhcp_start",
+        "dhcp_stop",
+        "dhcp_input",
+        "dhcp_tick",
+        "dhcp_send_frame",
+        "dhcp_bound"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/host.c",
+      "lines": 436,
+      "bytes": 15174,
+      "symbols": [
+        "pages_mark",
+        "pages_alloc",
+        "pages_free",
+        "memset",
+        "ff_mmap",
+        "ff_munmap",
+        "ff_malloc",
+        "ff_calloc",
+        "ff_realloc",
+        "ff_free",
+        "__sel4_syscall",
+        "volatile",
+        "vector",
+        "netstack_host_init",
+        "ff_arc4rand",
+        "__init_libc",
+        "netstack_log",
+        "va_start",
+        "vsnprintf",
+        "va_end",
+        "microkit_dbg_puts",
+        "ff_log",
+        "panic",
+        "ff_clock_gettime",
+        "ff_clock_gettime_ns",
+        "netstack_now_ns",
+        "ff_get_tsc_ns",
+        "ff_get_current_time",
+        "ff_update_current_ts",
+        "rand64",
+        "memcpy",
+        "ff_arc4random",
+        "ff_setenv",
+        "snprintf",
+        "ff_getenv",
+        "ff_in_pcbladdr",
+        "ff_rss_check",
+        "ff_rss_tbl_get_portrange",
+        "ff_rss_tbl_set_portrange",
+        "ff_os_errno"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/netstack.c",
+      "lines": 452,
+      "bytes": 16104,
+      "symbols": [
+        "ff_dpdk_if_send",
+        "ff_freebsd_init",
+        "ff_hardclock",
+        "ff_swi_net_excute",
+        "netstack_now_ns",
+        "ff_dpdk_register_if",
+        "ff_dpdk_deregister_if",
+        "ff_mbuf_copydata",
+        "ff_mbuf_free",
+        "net_enqueue_active",
+        "ff_dpdk_pktmbuf_free",
+        "process_rx",
+        "net_dequeue_active",
+        "net_enqueue_free",
+        "free",
+        "ff_veth_process_packet",
+        "net_request_signal_active",
+        "flush_notifications",
+        "microkit_notify",
+        "dhcp_send_frame",
+        "memcpy",
+        "set_default_route",
+        "ff_route_ctl",
+        "set_addr",
+        "inet_ntop",
+        "ff_ioctl_freebsd",
+        "netstack_log",
+        "dhcp_bound",
+        "configure",
+        "dhcp_stop",
+        "dhcp_start",
+        "watch",
+        "EV_SET",
+        "ff_kevent",
+        "ff_ioctl",
+        "check_activity",
+        "msg_flags",
+        "RET",
+        "protected",
+        "microkit_mr_set"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/netstack.h",
+      "lines": 12,
+      "bytes": 391,
+      "symbols": [
+        "netstack_host_init",
+        "netstack_now_ns",
+        "netstack_log",
+        "panic"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/net/null_driver.c",
+      "lines": 57,
+      "bytes": 1970,
+      "symbols": [
+        "tx_return",
+        "net_enqueue_free",
+        "net_request_signal_active",
+        "net_cancel_signal_active",
+        "sddf_notify",
+        "init",
+        "net_queue_init",
+        "notified"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/ports/coreutils/build-coreutils.sh",
+      "lines": 29,
+      "bytes": 1625,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/curl/build-curl.sh",
+      "lines": 38,
+      "bytes": 2137,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/dash/build-dash.sh",
+      "lines": 24,
+      "bytes": 830,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/dash/mksignames.c",
+      "lines": 35,
+      "bytes": 1283,
+      "symbols": [
+        "main",
+        "fprintf",
+        "fclose"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/ports/dropbear/build-dropbear.sh",
+      "lines": 21,
+      "bytes": 1096,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/e2fsprogs/build-e2fsprogs.sh",
+      "lines": 34,
+      "bytes": 2035,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/fstack/build-fstack.sh",
+      "lines": 64,
+      "bytes": 3867,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/gnu/build-gnu.sh",
+      "lines": 42,
+      "bytes": 2168,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/ncurses/build-ncurses.sh",
+      "lines": 34,
+      "bytes": 1852,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/port-lib.sh",
+      "lines": 54,
+      "bytes": 2454,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/procps/build-procps.sh",
+      "lines": 26,
+      "bytes": 1421,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/skarnet/build-skarnet.sh",
+      "lines": 62,
+      "bytes": 3977,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/socat/build-socat.sh",
+      "lines": 18,
+      "bytes": 847,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/sudo/build-sudo.sh",
+      "lines": 29,
+      "bytes": 1690,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/vim/build-vim.sh",
+      "lines": 54,
+      "bytes": 3051,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/wayland/build-libffi.sh",
+      "lines": 23,
+      "bytes": 887,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/wayland/build-wayland.sh",
+      "lines": 57,
+      "bytes": 2434,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/ports/zsh/build-zsh.sh",
+      "lines": 29,
+      "bytes": 1591,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/rootfs/etc/tests.sh",
+      "lines": 280,
+      "bytes": 21853,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/runtime/arch.h",
+      "lines": 72,
+      "bytes": 2739,
+      "symbols": [
+        "arch_counter",
+        "arch_counter_hz",
+        "arch_hwrand",
+        "arch_set_tp",
+        "arch_get_tp",
+        "volatile"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/runtime/crt0-wasm32.c",
+      "lines": 24,
+      "bytes": 962,
+      "symbols": [
+        "__posix_start",
+        "__attribute__",
+        "__posix_async_entry"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/runtime/start.c",
+      "lines": 58,
+      "bytes": 2008,
+      "symbols": [
+        "wasm_main",
+        "main",
+        "__libc_start_main",
+        "__posix_runtime_init",
+        "__posix_start"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/runtime/syscall.c",
+      "lines": 1481,
+      "bytes": 60854,
+      "symbols": [
+        "void",
+        "read",
+        "__attribute__",
+        "memcpy",
+        "memset",
+        "SA_RESTART",
+        "call_handler",
+        "server_call",
+        "mr_set",
+        "seL4_Call",
+        "seL4_Wait",
+        "server_result",
+        "server_call_blocking6",
+        "server_call_blocking5",
+        "server_call_blocking",
+        "sys_write",
+        "sys_writev",
+        "sys_read",
+        "sys_readv",
+        "sys_pread",
+        "sys_pwrite",
+        "sys_prwv",
+        "sys_ioctl",
+        "put_addr",
+        "get_addr",
+        "sys_sendto",
+        "sys_recvfrom",
+        "SCM_RIGHTS",
+        "address",
+        "sys_recvmsg",
+        "sys_sockopt",
+        "put_path",
+        "copy_out",
+        "stat_from_proto",
+        "stat_out",
+        "rdtsc",
+        "now_ns",
+        "sys_clock_gettime",
+        "sys_nanosleep",
+        "fds"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/runtime/wasm.h",
+      "lines": 32,
+      "bytes": 1269,
+      "symbols": [
+        "__attribute__",
+        "wasm_memory_ensure"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/arch.h",
+      "lines": 137,
+      "bytes": 5604,
+      "symbols": [
+        "wasmkit_now_ns",
+        "arch_counter",
+        "arch_counter_hz",
+        "arch_hwrand",
+        "arch_page_map",
+        "arch_page_unmap",
+        "arch_asid_assign",
+        "arch_add_table",
+        "arch_sync_icache",
+        "arch_ctx_start",
+        "arch_call_sp",
+        "volatile"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/bridge.c",
+      "lines": 272,
+      "bytes": 9410,
+      "symbols": [
+        "rx_free",
+        "rx_put",
+        "send_frame",
+        "microkit_notify",
+        "inbox_free",
+        "inbox_put",
+        "inbox_get",
+        "kill_started_sessions",
+        "proc_wake_mask",
+        "tx_peek",
+        "tx_skip",
+        "queue",
+        "bridge_notified",
+        "bridge_open",
+        "bridge_close",
+        "pump",
+        "bridge_write",
+        "memcpy",
+        "bridge_read",
+        "bridge_poll",
+        "bridge_init",
+        "serial_queue_init"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/clock.c",
+      "lines": 163,
+      "bytes": 5965,
+      "symbols": [
+        "IPC",
+        "clock_rdtsc",
+        "read_rtc",
+        "tsc_frequency",
+        "cmos",
+        "microkit_x86_ioport_read_8",
+        "days_from_civil",
+        "volatile",
+        "clock_init",
+        "clock_now",
+        "timer_now_ns",
+        "timer_rearm",
+        "timer_wait",
+        "timer_notified",
+        "fs_call",
+        "proc_wake",
+        "proc_signal",
+        "vfs_timerfd_fire"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/cred.c",
+      "lines": 166,
+      "bytes": 6862,
+      "symbols": [
+        "privileged",
+        "cred_copy",
+        "memcpy",
+        "cred_exec",
+        "cred_in_group",
+        "may",
+        "cred_may",
+        "cred_may_real",
+        "cred_may_signal",
+        "one_of",
+        "set_res",
+        "cred_handles",
+        "cred_syscall",
+        "microkit_mr_set"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/fbdev.c",
+      "lines": 240,
+      "bytes": 7574,
+      "symbols": [
+        "ipc",
+        "fb_bytes",
+        "fbdev_notified",
+        "proc_wake_mask",
+        "fbdev_mmap_id",
+        "fbdev_flush",
+        "mem_shm_rw",
+        "fbdev_close",
+        "mem_shm_unref",
+        "microkit_notify",
+        "fbdev_read",
+        "memcpy",
+        "fbdev_write",
+        "fbdev_ioctl",
+        "memset",
+        "ev_ring",
+        "evdev_read",
+        "evdev_poll",
+        "evdev_ioctl"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/log.c",
+      "lines": 59,
+      "bytes": 2216,
+      "symbols": [
+        "json_str",
+        "slog_line",
+        "log_text"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/mem.c",
+      "lines": 715,
+      "bytes": 27531,
+      "symbols": [
+        "ut_retype",
+        "new_cnode",
+        "cslots",
+        "make",
+        "map_frame",
+        "meta_page",
+        "dptr",
+        "frame_get",
+        "CAP_IDX",
+        "frame_new_unmapped",
+        "frame_put",
+        "proc_win",
+        "slot_tcb",
+        "slot_signal",
+        "slot_suspend",
+        "slot_resume",
+        "slot_halt",
+        "leaf",
+        "memset",
+        "keep",
+        "shm_slot",
+        "shm_touch",
+        "memcpy",
+        "shm_maybe_free",
+        "mem_shm_new",
+        "mem_shm_ref",
+        "mem_shm_unref",
+        "mem_shm_size",
+        "mem_shm_truncate",
+        "mem_shm_rw",
+        "shared_map",
+        "shared_unmap",
+        "arch_page_unmap",
+        "seL4_CNode_Delete",
+        "mem_shm_map",
+        "mem_free_range",
+        "mem_slot_pages",
+        "mem_slot_set_prio",
+        "mem_slot_consumed_us",
+        "page_fail"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/mem_wasm.c",
+      "lines": 105,
+      "bytes": 4964,
+      "symbols": [
+        "proc_win",
+        "slot_signal",
+        "__builtin_wasm_memory_atomic_notify",
+        "slot_suspend",
+        "slot_resume",
+        "slot_halt",
+        "slot_make",
+        "mem_wasm_exec",
+        "wk_proc_exec",
+        "mem_copy_in",
+        "mem_copy_user",
+        "mem_copy_from_user",
+        "mem_has_page",
+        "mem_page_ptr",
+        "mem_buf_ensure",
+        "mem_ensure",
+        "mem_free_range",
+        "mem_free_all",
+        "mem_fork",
+        "mem_fault",
+        "mem_sync_code",
+        "mem_slot_pages",
+        "mem_slot_set_prio",
+        "mem_slot_consumed_us",
+        "mem_total",
+        "mem_free",
+        "mem_init",
+        "mem_shm_ref",
+        "mem_shm_unref",
+        "mem_shm_size",
+        "mem_shm_truncate",
+        "mem_shm_rw",
+        "mem_shm_map",
+        "mem_maps_text"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/memcpy.c",
+      "lines": 19,
+      "bytes": 617,
+      "symbols": [
+        "brings",
+        "volatile"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/microkit_main.c",
+      "lines": 231,
+      "bytes": 7891,
+      "symbols": [
+        "void",
+        "__attribute__",
+        "microkit_dbg_puts",
+        "microkit_internal_crash",
+        "seL4_MessageInfo_new",
+        "run_init_funcs",
+        "deferred_flush",
+        "x86_vcpu_resume",
+        "x64_sys_send_recv",
+        "microkit_mr_set",
+        "handler_loop",
+        "main",
+        "init",
+        "recv"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/perf.c",
+      "lines": 50,
+      "bytes": 2415,
+      "symbols": [
+        "perf_text",
+        "OUT"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/posix_server.c",
+      "lines": 238,
+      "bytes": 8940,
+      "symbols": [
+        "copy_str",
+        "sys_uname",
+        "report_unimplemented",
+        "tty_puts",
+        "tty_putdec",
+        "trace_call",
+        "trace_text",
+        "protected",
+        "microkit_mr_set",
+        "microkit_msginfo_new",
+        "them",
+        "timer_wait",
+        "procfs_load_tick",
+        "fault",
+        "perf_add",
+        "notified",
+        "init",
+        "tty_init",
+        "bridge_init",
+        "vfs_init",
+        "proc_init",
+        "mem_init",
+        "vfs_set_fs_clock",
+        "proc_start_init"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/proc.c",
+      "lines": 1227,
+      "bytes": 47170,
+      "symbols": [
+        "TCB",
+        "proc_by_slot",
+        "proc_by_pid",
+        "proc_wake",
+        "proc_wake_mask",
+        "proc_alloc",
+        "memset",
+        "slot_alloc",
+        "mem_slot_consumed_us",
+        "set_name",
+        "memcpy",
+        "start_thread",
+        "push_bytes",
+        "strings",
+        "vfs_owner",
+        "load_program",
+        "mem_free_all",
+        "proc_exit",
+        "vfs_close_cloexec",
+        "cred_exec",
+        "mem_wasm_exec",
+        "arch_ctx_start",
+        "sys_execve",
+        "sys_fork",
+        "cred_copy",
+        "vfs_fork",
+        "proc_apply_nice",
+        "free_proc",
+        "procfs_account",
+        "vfs_close_all",
+        "tty_session_leader_exit",
+        "tty_puts",
+        "tty_putdec",
+        "proc_start_init",
+        "proc_signal",
+        "wait_match",
+        "sys_wait4",
+        "microkit_mr_set",
+        "rlimit_defaults",
+        "sys_prlimit"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/procfs.c",
+      "lines": 454,
+      "bytes": 17992,
+      "symbols": [
+        "procfs_account",
+        "account_all",
+        "next",
+        "lookup",
+        "procfs_kind",
+        "state_of",
+        "ticks",
+        "count_running",
+        "procfs_load_tick",
+        "generate",
+        "OUT",
+        "memcpy",
+        "procfs_read",
+        "procfs_readlink",
+        "procfs_stat",
+        "memset",
+        "put_dirent",
+        "procfs_getdents",
+        "sddf_snprintf"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/server.h",
+      "lines": 344,
+      "bytes": 16134,
+      "symbols": [
+        "proc_init",
+        "proc_start_init",
+        "proc_handles",
+        "proc_syscall",
+        "proc_by_slot",
+        "proc_by_pid",
+        "proc_wake",
+        "proc_wake_mask",
+        "proc_signal",
+        "proc_signal_pgrp",
+        "proc_page_allowed",
+        "proc_pgrp_orphaned",
+        "proc_exit",
+        "proc_fault",
+        "cred_init_root",
+        "cred_copy",
+        "cred_exec",
+        "cred_in_group",
+        "cred_may",
+        "cred_may_real",
+        "cred_may_signal",
+        "cred_handles",
+        "cred_syscall",
+        "mem_init",
+        "mem_total",
+        "mem_free",
+        "slot_make",
+        "slot_tcb",
+        "slot_signal",
+        "sfd_signal",
+        "slot_suspend",
+        "slot_resume",
+        "slot_halt",
+        "mem_wasm_exec",
+        "proc_win",
+        "mem_page_ptr",
+        "mem_copy_in",
+        "mem_copy_user",
+        "mem_sync_code",
+        "mem_copy_from_user"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/tty.c",
+      "lines": 646,
+      "bytes": 22439,
+      "symbols": [
+        "it",
+        "tty_at",
+        "tty_exists",
+        "console_flush",
+        "sddf_notify",
+        "out_room",
+        "out_raw",
+        "serial_enqueue_local",
+        "tty_out",
+        "out_done",
+        "proc_wake_mask",
+        "tty_puts",
+        "tty_putdec",
+        "echo_char",
+        "erase_one",
+        "wake_readers",
+        "tty_input",
+        "tty_ctty",
+        "tty_fg_of",
+        "hangup",
+        "proc_signal_pgrp",
+        "tty_console_session",
+        "tty_session_leader_exit",
+        "maybe_take",
+        "tty_open",
+        "tty_pts_number",
+        "pty_maybe_free",
+        "tty_close",
+        "continued",
+        "tty_read",
+        "memcpy",
+        "memmove",
+        "tty_write",
+        "pty_master_read",
+        "pty_master_write",
+        "pty_master_poll",
+        "copy_bytes",
+        "tty_ioctl",
+        "microkit_mr_set",
+        "tty_notified"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs.c",
+      "lines": 1568,
+      "bytes": 62991,
+      "symbols": [
+        "fd_get",
+        "ofile_alloc",
+        "fd_alloc",
+        "end",
+        "proc_wake_mask",
+        "pipe_maybe_free",
+        "fd_close",
+        "ofile_release",
+        "fs_send_cred",
+        "microkit_mr_set",
+        "microkit_ppcall",
+        "memmove",
+        "fs_call",
+        "timer_rearm",
+        "perf_add",
+        "vfs_fs_stats",
+        "memcpy",
+        "fs_set_path",
+        "fs_lookup",
+        "write_file",
+        "parent_of",
+        "may_change_dir",
+        "may_remove",
+        "may_own",
+        "fs_size",
+        "client_path",
+        "lexically",
+        "normalize",
+        "dev_type",
+        "dev_stat",
+        "memset",
+        "do_open",
+        "file_read_direct",
+        "do_read",
+        "do_write",
+        "microkit_dbg_puts",
+        "proc_image_release",
+        "mem_copy_from_user",
+        "vfs_root_ro",
+        "do_lseek"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs.h",
+      "lines": 241,
+      "bytes": 9236,
+      "symbols": [
+        "is_proc",
+        "write_file",
+        "evfd_poll",
+        "tfd_poll",
+        "sfd_poll",
+        "sock_poll",
+        "sock_syscall",
+        "usock_syscall",
+        "fd_alloc",
+        "ofile_alloc",
+        "do_pipe",
+        "evfd_new",
+        "evfd_read",
+        "evfd_write",
+        "sfd_new",
+        "sfd_read",
+        "sfd_signal",
+        "fbdev_mmap_id",
+        "fbdev_flush",
+        "fbdev_close",
+        "fbdev_read",
+        "fbdev_write",
+        "fbdev_ioctl",
+        "evdev_read",
+        "evdev_poll",
+        "evdev_ioctl",
+        "fd_close",
+        "fifo_open",
+        "fs_call",
+        "fs_lookup",
+        "may_change_dir",
+        "net_call",
+        "normalize",
+        "pipe_read",
+        "pipe_write",
+        "sock_accept",
+        "sock_addr_call",
+        "sock_connect",
+        "sock_recv",
+        "sock_send"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs_evfd.c",
+      "lines": 235,
+      "bytes": 6443,
+      "symbols": [
+        "evfd_new",
+        "evfd_read",
+        "memcpy",
+        "proc_wake_mask",
+        "evfd_write",
+        "tfd_new",
+        "tfd_update",
+        "tfd_settime",
+        "microkit_mr_set",
+        "timer_rearm",
+        "tfd_read",
+        "vfs_timerfd_next",
+        "vfs_timerfd_fire",
+        "evfd_poll",
+        "tfd_poll",
+        "sfd_new",
+        "sfd_signal",
+        "sfd_read",
+        "memset",
+        "sfd_poll"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs_net.c",
+      "lines": 239,
+      "bytes": 8872,
+      "symbols": [
+        "net_call",
+        "microkit_mr_set",
+        "microkit_ppcall",
+        "net_notified",
+        "sddf_snprintf",
+        "net_info",
+        "memcpy",
+        "net_lease_changed",
+        "write_file",
+        "net_info_text",
+        "sock_wait",
+        "sock_addr_out",
+        "sock_socket",
+        "usock_new",
+        "sock_addr_call",
+        "sock_connect",
+        "sock_accept",
+        "sock_send",
+        "sock_recv",
+        "sock_poll",
+        "sock_syscall"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs_pipe.c",
+      "lines": 161,
+      "bytes": 5774,
+      "symbols": [
+        "pipe_maybe_free",
+        "up",
+        "proc_wake_mask",
+        "pipe_read",
+        "pipe_write",
+        "do_pipe",
+        "microkit_mr_set",
+        "fifo_open",
+        "memcpy"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/vfs_unix.c",
+      "lines": 395,
+      "bytes": 14565,
+      "symbols": [
+        "usock_alloc",
+        "usock_wake",
+        "usock_free",
+        "usock_name",
+        "memcpy",
+        "name",
+        "usock_fd",
+        "usock_new",
+        "usock_pair",
+        "microkit_mr_set",
+        "usock_bind",
+        "fs_set_path",
+        "usock_connect",
+        "usock_accept",
+        "memmove",
+        "usock_send",
+        "usock_recv",
+        "usock_poll",
+        "usock_addr",
+        "memset",
+        "usock_syscall"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/system-arm.mk",
+      "lines": 54,
+      "bytes": 3679,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/system.mk",
+      "lines": 619,
+      "bytes": 35850,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/timer/hpet_timer.c",
+      "lines": 309,
+      "bytes": 11534,
+      "symbols": [
+        "get_hpet_ticks",
+        "ns_to_hpet_ticks",
+        "hpet_ticks_to_ns",
+        "set_timeout",
+        "now_ns",
+        "process_timeouts",
+        "is_invariant_tsc_cpu",
+        "volatile",
+        "tsc_ticks_to_ns",
+        "init",
+        "assert",
+        "microkit_deferred_irq_ack",
+        "__atomic_store_n",
+        "LOG_TIMER_DRIVER",
+        "mechanism",
+        "microkit_msginfo_new",
+        "notified"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/timer/ticker.c",
+      "lines": 58,
+      "bytes": 2689,
+      "symbols": [
+        "init",
+        "TSC",
+        "microkit_dbg_puts",
+        "microkit_notify",
+        "seL4_Yield",
+        "notified"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/bdf2c.py",
+      "lines": 40,
+      "bytes": 1560,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/disk-grow.py",
+      "lines": 115,
+      "bytes": 5066,
+      "symbols": [
+        "partitions",
+        "tool",
+        "copy_data",
+        "main"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/fs-bench.py",
+      "lines": 63,
+      "bytes": 3896,
+      "symbols": [
+        "script",
+        "linux",
+        "sel4"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/fs-bench.sh",
+      "lines": 27,
+      "bytes": 1502,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/gen-sysmap.py",
+      "lines": 33,
+      "bytes": 1316,
+      "symbols": [
+        "table"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/live-qemu.py",
+      "lines": 37,
+      "bytes": 1954,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/arm.sh",
+      "lines": 23,
+      "bytes": 1499,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/console.py",
+      "lines": 56,
+      "bytes": 2845,
+      "symbols": [
+        "log"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/preflight.sh",
+      "lines": 19,
+      "bytes": 1477,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/smoke-arm.sh",
+      "lines": 20,
+      "bytes": 1634,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/smoke.sh",
+      "lines": 16,
+      "bytes": 987,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test/test-disk.sh",
+      "lines": 27,
+      "bytes": 1945,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/test.py",
+      "lines": 216,
+      "bytes": 12207,
+      "symbols": [
+        "copy_sparse",
+        "main"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/tools/web/console-hub.py",
+      "lines": 53,
+      "bytes": 1788,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/web/run.sh",
+      "lines": 28,
+      "bytes": 1465,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/tools/web/tcp-fwd.py",
+      "lines": 43,
+      "bytes": 1268,
+      "symbols": [
+        "pipe",
+        "handle",
+        "main"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/agent/sel4-agent.c",
+      "lines": 421,
+      "bytes": 14678,
+      "symbols": [
+        "write_all",
+        "send_frame",
+        "memcpy",
+        "on_sigchld",
+        "write",
+        "mkdir_p",
+        "snprintf",
+        "mkdir",
+        "spawn",
+        "memset",
+        "pair",
+        "_exit",
+        "close",
+        "ioctl",
+        "setsid",
+        "dup2",
+        "setenv",
+        "execvp",
+        "fprintf",
+        "close_sess",
+        "handle_frame",
+        "kill",
+        "umount2",
+        "forward",
+        "main",
+        "tcsetattr",
+        "usleep",
+        "pipe2",
+        "signal",
+        "memmove"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/client_vmm.c",
+      "lines": 133,
+      "bytes": 4652,
+      "symbols": [
+        "init",
+        "assert",
+        "LOG_VMM",
+        "blk_queue_init",
+        "serial_queue_init",
+        "net_queue_init",
+        "net_buffers_init",
+        "notified",
+        "virtio_console_queue_notify",
+        "virtio_blk_handle_resp",
+        "virtio_net_handle_rx",
+        "LOG_VMM_ERR",
+        "fault"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/guest_arch_init.c",
+      "lines": 196,
+      "bytes": 7752,
+      "symbols": [
+        "guest_arch_init",
+        "virtio_arch_init",
+        "guest_arch_start"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/guest_arch_init.h",
+      "lines": 25,
+      "bytes": 535,
+      "symbols": [
+        "guest_arch_init",
+        "virtio_arch_init",
+        "guest_arch_start"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/guest_arm64_init.c",
+      "lines": 138,
+      "bytes": 5247,
+      "symbols": [
+        "guest_arch_init",
+        "virtio_arch_init",
+        "guest_arch_start"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/rootfs/build-rootfs-arm64.sh",
+      "lines": 96,
+      "bytes": 4518,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/vm/rootfs/build-rootfs.sh",
+      "lines": 128,
+      "bytes": 6967,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/vm/rootfs/build-seed-arm64.sh",
+      "lines": 26,
+      "bytes": 1026,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/vm/rootfs/lock.sh",
+      "lines": 68,
+      "bytes": 3343,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/vm/virtio_vsock.c",
+      "lines": 323,
+      "bytes": 12251,
+      "symbols": [
+        "state",
+        "regs_init",
+        "vsock_reset",
+        "virtio_set_interrupt_status",
+        "memset",
+        "get_device_features",
+        "set_driver_features",
+        "get_device_config",
+        "memcpy",
+        "set_device_config",
+        "from_vm_fwd_cnt",
+        "fill_hdr",
+        "delivered",
+        "virtio_virtq_pop_avail",
+        "virtio_write_data_to_desc_chain",
+        "serial_update_shared_head",
+        "virtio_virtq_add_used",
+        "microkit_notify",
+        "take_payload",
+        "virtio_read_data_from_desc_chain",
+        "serial_update_shared_tail",
+        "handle_tx",
+        "process",
+        "virtio_inject_interrupt",
+        "queue_notify",
+        "virtio_vsock_notified",
+        "virtio_pci_vsock_init",
+        "virtio_pci_register_device",
+        "virtio_mmio_vsock_init",
+        "virtio_mmio_register_device"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/vm/virtio_vsock.h",
+      "lines": 54,
+      "bytes": 2399,
+      "symbols": [
+        "virtio_pci_vsock_init",
+        "virtio_mmio_vsock_init",
+        "virtio_vsock_notified"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/bench.c",
+      "lines": 94,
+      "bytes": 3156,
+      "symbols": [
+        "wasmkit_now_ns",
+        "puts_",
+        "putu",
+        "putn",
+        "fs_call",
+        "microkit_mr_set",
+        "microkit_ppcall",
+        "lookup",
+        "init",
+        "notified",
+        "protected"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/build-sysroot.sh",
+      "lines": 25,
+      "bytes": 1207,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/build.sh",
+      "lines": 85,
+      "bytes": 4665,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/console.c",
+      "lines": 61,
+      "bytes": 2042,
+      "symbols": [
+        "page",
+        "init",
+        "serial_queue_init",
+        "output",
+        "microkit_notify",
+        "input",
+        "__atomic_store_n",
+        "notified",
+        "protected"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/hello.c",
+      "lines": 44,
+      "bytes": 1702,
+      "symbols": [
+        "main",
+        "uname",
+        "printf",
+        "memset",
+        "clock_gettime",
+        "sleep",
+        "fflush",
+        "perror"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/include/microkit.h",
+      "lines": 44,
+      "bytes": 1725,
+      "symbols": [
+        "init",
+        "notified",
+        "protected",
+        "microkit_notify",
+        "microkit_deferred_notify",
+        "microkit_irq_ack",
+        "microkit_deferred_irq_ack",
+        "microkit_ppcall",
+        "microkit_dbg_puts",
+        "microkit_dbg_putc",
+        "microkit_msginfo_new",
+        "microkit_msginfo_get_label",
+        "microkit_msginfo_get_count",
+        "microkit_mr_set",
+        "microkit_mr_get"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/include/sddf/util/fence.h",
+      "lines": 29,
+      "bytes": 1855,
+      "symbols": [
+        "one",
+        "store_release_32",
+        "load_relaxed_32",
+        "store_relaxed_32",
+        "load_acquire_16",
+        "store_release_16",
+        "load_relaxed_16",
+        "store_relaxed_16",
+        "fence_seq_cst"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/include/sel4/sel4.h",
+      "lines": 34,
+      "bytes": 1113,
+      "symbols": [
+        "seL4_MessageInfo_new",
+        "seL4_GetMR",
+        "seL4_SetMR"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/init.c",
+      "lines": 33,
+      "bytes": 1100,
+      "symbols": [
+        "main",
+        "setsid",
+        "printf",
+        "fflush",
+        "execl",
+        "perror"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/layout.h",
+      "lines": 34,
+      "bytes": 1610,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/libc.c",
+      "lines": 77,
+      "bytes": 2560,
+      "symbols": [
+        "memcpy",
+        "memmove",
+        "memset",
+        "memcmp",
+        "strlen",
+        "strcmp",
+        "strncmp",
+        "__ashlti3",
+        "__lshrti3",
+        "__ashrti3",
+        "__multi3"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/make-demo-disk.sh",
+      "lines": 44,
+      "bytes": 2404,
+      "symbols": []
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/serve.py",
+      "lines": 34,
+      "bytes": 1787,
+      "symbols": [
+        "H"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/server_conf.c",
+      "lines": 25,
+      "bytes": 1029,
+      "symbols": [
+        "wasmkit_configure",
+        "__builtin_memcpy"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/timer.c",
+      "lines": 39,
+      "bytes": 1153,
+      "symbols": [
+        "wasmkit_now_ns",
+        "wasmkit_deadline",
+        "wasmkit_timeout",
+        "microkit_notify",
+        "init",
+        "notified",
+        "protected",
+        "microkit_msginfo_new"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/wasmkit.c",
+      "lines": 155,
+      "bytes": 5886,
+      "symbols": [
+        "__attribute__",
+        "wake",
+        "wait_while",
+        "__builtin_wasm_memory_atomic_wait32",
+        "kick",
+        "seL4_GetMR",
+        "seL4_SetMR",
+        "wasmkit_now_ns",
+        "microkit_dbg_puts",
+        "wk_puts",
+        "microkit_dbg_putc",
+        "microkit_notify",
+        "__atomic_or_fetch",
+        "microkit_deferred_notify",
+        "microkit_irq_ack",
+        "microkit_deferred_irq_ack",
+        "microkit_ppcall",
+        "ATOMIC_STORE",
+        "serve_call",
+        "__builtin_memcpy",
+        "wait_events",
+        "wasmkit_configure",
+        "init"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/wasmkit/wasmkit.h",
+      "lines": 57,
+      "bytes": 2253,
+      "symbols": []
+    },
+    {
+      "path": "tools/index_context.py",
+      "lines": 114,
+      "bytes": 4314,
+      "symbols": [
+        "run_cmd",
+        "should_skip"
+      ]
+    },
+    {
+      "path": "web.sh",
+      "lines": 22,
+      "bytes": 990,
+      "symbols": []
+    }
+  ]
+}

@@ -120,9 +120,9 @@ net (virtio-net) ── net_virt ┬─ copier ──┘                        
                               └─ copier ── netstack (FreeBSD TCP/IP) ── posix_server (sockets)
 ```
 
-The whole thing is a single seL4 system (`x86_64_generic_vtx`) described in `meta.py`
-(sdfgen) and built by `system.mk`. Each piece is an isolated component; they communicate
-over IPC and sDDF queues.
+The whole thing is a single seL4 system (`x86_64_generic_vtx` on x86_64, or `qemu_virt_aarch64`
+with `PLATFORM=qemu-arm` on ARM64) described in `meta.py` (sdfgen) and built by `system.mk` /
+`system-arm.mk`. Each piece is an isolated component; they communicate over IPC and sDDF queues.
 
 - **POSIX layer.** A port of musl (`musl/port-musl.sh`): every syscall calls
   `__sel4_syscall()` (`runtime/syscall.c`), which handles it locally (memory, TLS, signals,
@@ -154,9 +154,11 @@ over IPC and sDDF queues.
 - **Shared files.** The VM sees GNU/seL4 at `/mnt/sel4` (9P: `/sbin/9pd` ↔ `sel4-agent`).
 - **Boot.** `/sbin/init` (pid 1) runs `/etc/rc` (network, 9pd) and keeps root's login shell
   alive as given in `/etc/passwd` (zsh). `/bin/sh` is dash, for scripts.
-- **Console.** `fbcon` (`console/`) draws the terminal on screen (xterm-256color emulator,
-  Spleen font) and reads the PS/2 keyboard; to sDDF it is the "serial driver", so
-  posix_server's terminal does not know whether there is a screen or a serial port. Kernel
+- **Console and Wayland desktop.** `fbcon` (`console/`) draws the terminal on screen (`bochs-display`
+  1280x800, xterm-256color emulator, Spleen font) and reads keyboard/mouse input (PS/2 on x86,
+  `virtio-input` with Latam/US `Ctrl+Alt+Space` toggle on ARM64); it also exposes `/dev/fb0` and
+  `/dev/input`. On login at `/dev/console`, `/etc/zlogin` launches `/bin/compositor --term` (our
+  C Wayland compositor with tiling/floating windows, mouse drag/close, and `/bin/wlterm`). Kernel
   messages go to the serial port. If the terminal size changes: `resize`.
 - **VM console** (rarely needed): `Ctrl-\ 1 Enter`; `Ctrl-\ 0 Enter` returns to GNU/seL4.
 
@@ -177,9 +179,9 @@ Third-party ports: `ports/<program>/`.
 | `net/` | netstack: FreeBSD TCP/IP stack (`netstack.c`: sDDF and calls; `dhcp.c`: DHCP client; `host.c`: what F-Stack expects from the OS) |
 | `runtime/`, `musl/`, `tools/` | program runtime, musl patch, `sel4-cc`, `make test` (`test.py`) |
 | `microkit/` | patch to the Microkit tool and `build-tool.sh` |
-| `vm/` | the VM's VMM, `vm/agent/` (sel4-agent), `vm/rootfs/` (boot image; Alpine and Docker go onto the VM's disk) |
-| `apps/` | init, 9pd, linux, netcfg, resize, nettest and tests (proctest, phase1test, filetest) |
-| `ports/` | dash, coreutils, ncurses, zsh, vim, procps, curl, socat, dropbear, `gnu` (grep, sed, findutils, diffutils, tar, gzip, less) and `fstack` (builds F-Stack's FreeBSD part) |
+| `vm/` | the VM's VMM (`guest_arch_init.c` x86, `guest_arm64_init.c` ARM64, `virtio_vsock.c`), `vm/agent/` (sel4-agent), `vm/rootfs/` (Alpine + Docker for x86_64 and `build-rootfs-arm64.sh` / `build-seed-arm64.sh` for aarch64) |
+| `apps/` | init, 9pd, linux, netcfg, resize, nettest, Wayland desktop (`compositor`, `wlterm`, `wldemo`) and tests (`proctest`, `phase1test`, `ptytest`, `jobtest`, `filetest`, `fbtest`, `wltest`, `testall`) |
+| `ports/` | dash, coreutils, ncurses, zsh, vim, procps, curl, socat, dropbear, `wayland` (`libffi`, `libwayland`, `xdg-shell`), `gnu` (grep, sed, findutils, diffutils, tar, gzip, less) and `fstack` (builds F-Stack's FreeBSD part) |
 | `rootfs/` | initial contents of the ext2 partition (`/etc/rc`, `/etc/profile`, ...) |
 
 Check the disk from the host: `../../dev.sh e2fsck -fn "disk.img?offset=1048576"`.

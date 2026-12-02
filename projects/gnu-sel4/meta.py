@@ -38,6 +38,8 @@ SERVER_NET_CHANNEL_ID = 23            # NET_CH in server/server.h
 NETSTACK_SERVER_CHANNEL_ID = 50       # SERVER_CH in net/netstack.c
 SERVER_LEASE_CHANNEL_ID = 24          # NET_LEASE_CH in server/server.h (DHCP lease notification)
 NETSTACK_LEASE_CHANNEL_ID = 51        # LEASE_CH in net/netstack.c
+SERVER_FBCON_CHANNEL_ID = 25          # FBCON_CH in server/server.h
+FBCON_SERVER_CHANNEL_ID = 12          # SERVER_CH in console/fbcon.c
 NET_BUF_SIZE = 0x1_0000               # NET_BUF_SIZE in include/sel4posix/net_protocol.h
 VMM_BRIDGE_CHANNEL_ID = 50            # BRIDGE_CH in vm/guest_arch_init.h
 BRIDGE_DATA_SIZE = 0x1_0000           # BR_DATA_SIZE / BRIDGE_DATA_SIZE
@@ -88,6 +90,7 @@ if PLATFORM == "latitude7390":
     FB_PADDR, FB_SIZE = 0x6000_0000, 0x80_0000
     FB_REGS_PADDR = None
 KBD_IRQ_CH = 10                       # KBD_IRQ_CH in console/fbcon.c
+MOUSE_IRQ_CH = 11                     # MOUSE_IRQ_CH in console/fbcon.c
 
 # ---- QEMU q35 devices (fixed PCI slots: the firmware assigns these BARs and IRQs) ----
 # With more than 4 GiB of RAM (make run uses 6 GiB) and 39 physical address bits (QEMU's -cpu ...,
@@ -126,12 +129,21 @@ def server_cspace(sdf, extra="", smc=False):
 
 # ---- QEMU's ARM virt machine (make PLATFORM=qemu-arm; TODO item 16, milestone 2) ----
 RTC_PL031_PADDR = 0x0901_0000         # its PL031 real-time clock (server/clock.c: rtc_base)
+ARM_FB_PADDR, ARM_FB_SIZE = 0x1000_0000, 0x40_0000
+ARM_FB_REGS_PADDR = 0x1100_0000
+ARM_FB_ECAM_PADDR = 0x40_1002_8000
+ARM_INPUT_MMIO_PADDR = 0x0a00_0000
+ARM_KBD_IRQ = 50
+ARM_MOUSE_IRQ = 51
+ARM_INPUT_DMA_PADDR = 0x5800_0000
 
 
-def generate_arm(sdf, sdf_file, output_dir, board, dtb):
-    """The native system: the serial console, ARM's timer, the disk (virtio-blk over MMIO),
-    fs_ext2, posix_server. No network or VM yet"""
-    serial_driver = ProtectionDomain("serial_driver", "serial_driver.elf", priority=200)
+def generate_arm(sdf, sdf_file, output_dir, board, dtb, client_dtb=None):
+    """The native system: the serial/graphical console, ARM's timer, disk, fs_ext2, posix_server, netstack"""
+    if CONSOLE == "graphical":
+        serial_driver = ProtectionDomain("fbcon", "fbcon.elf", priority=200, stack_size=0x4000)
+    else:
+        serial_driver = ProtectionDomain("serial_driver", "serial_driver.elf", priority=200)
     serial_virt_tx = ProtectionDomain("serial_virt_tx", "serial_virt_tx.elf", priority=199)
     serial_virt_rx = ProtectionDomain("serial_virt_rx", "serial_virt_rx.elf", priority=199, stack_size=0x2000)
     timer_driver = ProtectionDomain("timer_driver", "timer_driver.elf", priority=254)
@@ -157,18 +169,54 @@ def generate_arm(sdf, sdf_file, output_dir, board, dtb):
     sdf.add_mr(net_buf)
     server.add_map(Map(net_buf, 0x3300_0000, "rw", setvar_vaddr="net_buf"))
     netstack.add_map(Map(net_buf, 0x10_0000_0000, "rw", setvar_vaddr="net_buf"))
+    bridge_mrs = {}
     for name, var, vaddr in [("bridge_rx_queue", "br_rx_queue", 0x3200_0000), ("bridge_rx_data", "br_rx_data", 0x3201_0000),
                              ("bridge_tx_queue", "br_tx_queue", 0x3202_0000), ("bridge_tx_data", "br_tx_data", 0x3203_0000)]:
         mr = MemoryRegion(sdf, name, BRIDGE_DATA_SIZE if name.endswith("data") else 0x1000)
         sdf.add_mr(mr)
+        bridge_mrs[name] = mr
         server.add_map(Map(mr, vaddr, "rw", setvar_vaddr=var))
     rtc = MemoryRegion(sdf, "rtc", 0x1000, paddr=RTC_PL031_PADDR)
     sdf.add_mr(rtc)
     server.add_map(Map(rtc, 0x3400_0000, "r", cached=False, setvar_vaddr="rtc_base"))
 
+    if CONSOLE == "graphical":
+        fb = MemoryRegion(sdf, "fb", ARM_FB_SIZE, paddr=ARM_FB_PADDR)
+        sdf.add_mr(fb)
+        serial_driver.add_map(Map(fb, 0x4000_0000, "rw", cached=False, setvar_vaddr="fb_base"))
+        server.add_map(Map(fb, 0x4200_0000, "rw", cached=False, setvar_vaddr="fb_base"))
+        for mr_name, sz, pa, va, var, c in [
+            ("fb_regs", 0x1000, ARM_FB_REGS_PADDR, 0x5000_0000, "fb_regs", False),
+            ("fb_ecam", 0x1000, ARM_FB_ECAM_PADDR, 0x5001_0000, "fb_ecam", False),
+            ("input_mmio", 0x1000, ARM_INPUT_MMIO_PADDR, 0x5002_0000, "input_mmio", False),
+            ("input_dma", 0x10000, ARM_INPUT_DMA_PADDR, 0x5010_0000, "input_dma", False),
+        ]:
+            mr = MemoryRegion(sdf, mr_name, sz, paddr=pa)
+            sdf.add_mr(mr)
+            serial_driver.add_map(Map(mr, va, "rw", cached=c, setvar_vaddr=var))
+        fbcon_ipc = MemoryRegion(sdf, "fbcon_ipc", 0x1000)
+        sdf.add_mr(fbcon_ipc)
+        serial_driver.add_map(Map(fbcon_ipc, 0x5020_0000, "rw", setvar_vaddr="fb_ipc_vaddr"))
+        server.add_map(Map(fbcon_ipc, 0x3410_0000, "rw", setvar_vaddr="fb_ipc_vaddr"))
+        serial_driver.add_irq(SystemDescription.IrqConventional(ARM_KBD_IRQ, id=KBD_IRQ_CH, trigger=SystemDescription.IrqConventional.Trigger.EDGE))
+        serial_driver.add_irq(SystemDescription.IrqConventional(ARM_MOUSE_IRQ, id=MOUSE_IRQ_CH, trigger=SystemDescription.IrqConventional.Trigger.EDGE))
+        sdf.add_channel(Channel(server, serial_driver, a_id=SERVER_FBCON_CHANNEL_ID, b_id=FBCON_SERVER_CHANNEL_ID))
+
     for pd in (serial_driver, serial_virt_tx, serial_virt_rx, timer_driver, blk_driver, blk_virt, fs, server,
                eth_driver, net_virt_tx, net_virt_rx, netstack, netstack_copier):
         sdf.add_pd(pd)
+    vmm = vm = vmm_system = vm_net_copier = None
+    if LINUX_VM and client_dtb is not None:
+        vmm = ProtectionDomain("CLIENT_VMM", "client_vmm.elf", priority=90, stack_size=0x4000)
+        vm = VirtualMachine("linux", [VirtualMachine.Vcpu(id=0)])
+        vmm_system = Vmm(sdf, vmm, vm, client_dtb)
+        vm_net_copier = ProtectionDomain("vm_net_copier", "network_copy.elf", priority=192, budget=20000)
+        sdf.add_pd(vmm)
+        sdf.add_pd(vm_net_copier)
+        for name, vaddr in [("bridge_rx_queue", 0x3200_0000), ("bridge_rx_data", 0x3201_0000),
+                            ("bridge_tx_queue", 0x3202_0000), ("bridge_tx_data", 0x3203_0000)]:
+            vmm.add_map(Map(bridge_mrs[name], 0x2_0000_0000 + vaddr, "rw", setvar_vaddr=name))
+        sdf.add_channel(Channel(server, vmm, a_id=SERVER_BRIDGE_CHANNEL_ID, b_id=VMM_BRIDGE_CHANNEL_ID))
     sdf.add_channel(Channel(server, fs, a_id=SERVER_FS_CHANNEL_ID, pp_a=True))
     sdf.add_channel(Channel(server, netstack, a_id=SERVER_NET_CHANNEL_ID, b_id=NETSTACK_SERVER_CHANNEL_ID, pp_a=True))
     sdf.add_channel(Channel(server, netstack, a_id=SERVER_LEASE_CHANNEL_ID, b_id=NETSTACK_LEASE_CHANNEL_ID))
@@ -176,14 +224,23 @@ def generate_arm(sdf, sdf_file, output_dir, board, dtb):
     timer_system = Sddf.Timer(sdf, dtb.node(board.timer), timer_driver)
     timer_system.add_client(server)
     timer_system.add_client(netstack)        # TCP/IP stack clock
-    serial = Sddf.Serial(sdf, dtb.node(board.serial), serial_driver, serial_virt_tx, virt_rx=serial_virt_rx,
-                         enable_color=False, begin_str="GNU/seL4 on ARM64 (no VM yet)\r\n")
+    serial = Sddf.Serial(sdf, None if CONSOLE == "graphical" else dtb.node(board.serial),
+                         serial_driver, serial_virt_tx, virt_rx=serial_virt_rx,
+                         enable_color=False,
+                         begin_str="GNU/seL4 on ARM64 (Ctrl-\\ 1 Enter -> VM; Ctrl-\\ 0 Enter -> GNU/seL4)\r\n"
+                         if (LINUX_VM and client_dtb is not None) else "GNU/seL4 on ARM64 (no VM)\r\n")
     serial.add_client(server)
     blk = Sddf.Blk(sdf, dtb.node(board.blk), blk_driver, blk_virt)
     blk.add_client(fs, partition=0, data_size=FS_CACHE_SIZE)      # partition 1: GNU/seL4 ext2
     net = Sddf.Net(sdf, dtb.node(board.ethernet), eth_driver, net_virt_tx, net_virt_rx)
     net.add_client_with_copier(netstack, netstack_copier, mac_addr="02:5e:14:00:00:10")
-    for system in (serial, timer_system, blk, net):
+    systems = [serial, timer_system, blk, net]
+    if vmm_system is not None:
+        vmm_system.add_virtio_mmio_console(client_dtb.node("virtio-console@130000"), serial)
+        vmm_system.add_virtio_mmio_blk(client_dtb.node("virtio-blk@150000"), blk, partition=1)
+        vmm_system.add_virtio_mmio_net(client_dtb.node("virtio-net@160000"), net, copier=vm_net_copier, mac_addr="02:5e:14:00:00:0a", vswitch=False)
+        systems.append(vmm_system)
+    for system in systems:
         assert system.connect()
         assert system.serialise_config(output_dir)
     # fs_ext2's block cache, mapped into posix_server too (one-copy reads and writes, as on x86)
@@ -201,6 +258,9 @@ def generate(sdf, sdf_file, output_dir):
         fb = MemoryRegion(sdf, "fb", FB_SIZE, paddr=FB_PADDR)
         sdf.add_mr(fb)
         serial_driver.add_map(Map(fb, 0x4000_0000, "rw", setvar_vaddr="fb_base"))
+        fbcon_ipc = MemoryRegion(sdf, "fbcon_ipc", 0x1000)
+        sdf.add_mr(fbcon_ipc)
+        serial_driver.add_map(Map(fbcon_ipc, 0x5020_0000, "rw", setvar_vaddr="fb_ipc_vaddr"))
         if FB_REGS_PADDR:
             fb_regs = MemoryRegion(sdf, "fb_regs", 0x1000, paddr=FB_REGS_PADDR)
             sdf.add_mr(fb_regs)
@@ -208,6 +268,7 @@ def generate(sdf, sdf_file, output_dir):
         serial_driver.add_ioport(SystemDescription.IoPort(0x60, 1, 0))   # i8042: data
         serial_driver.add_ioport(SystemDescription.IoPort(0x64, 1, 1))   # i8042: status/commands
         serial_driver.add_irq(IrqIoapic(0, 1, 3, id=KBD_IRQ_CH))         # keyboard: IRQ 1
+        serial_driver.add_irq(IrqIoapic(0, 12, 4, id=MOUSE_IRQ_CH))      # PS/2 mouse: IRQ 12
     else:
         serial_driver = ProtectionDomain("serial_driver", "serial_driver.elf", priority=200)
         serial_driver.add_ioport(SystemDescription.IoPort(0x3F8, 8, 0))  # COM1
@@ -249,6 +310,10 @@ def generate(sdf, sdf_file, output_dir):
     sdf.add_mr(fs_buf)
     server.add_map(Map(fs_buf, 0x3100_0000, "rw", setvar_vaddr="fs_buf"))
     fs.add_map(Map(fs_buf, 0x3100_0000, "rw", setvar_vaddr="fs_buf"))
+    if CONSOLE == "graphical":
+        server.add_map(Map(fb, 0x4200_0000, "rw", setvar_vaddr="fb_base"))
+        server.add_map(Map(fbcon_ipc, 0x3410_0000, "rw", setvar_vaddr="fb_ipc_vaddr"))
+        sdf.add_channel(Channel(server, serial_driver, a_id=SERVER_FBCON_CHANNEL_ID, b_id=FBCON_SERVER_CHANNEL_ID))
 
     # Processes are not listed here: posix_server creates them on demand (server/mem.c)
 
@@ -365,15 +430,20 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True)
     parser.add_argument("--sdf", required=True)
     parser.add_argument("--dtb", help="the machine's device tree (ARM)")
+    parser.add_argument("--client-dtb", help="the guest VM's device tree (ARM)")
     args = parser.parse_args()
 
     board = next(filter(lambda b: b.name == args.board, BOARDS))
     if board.arch == SystemDescription.Arch.AARCH64:
         with open(args.dtb, "rb") as f:
             dtb = DeviceTree(f.read())
+        cdtb = None
+        if args.client_dtb:
+            with open(args.client_dtb, "rb") as f:
+                cdtb = DeviceTree(f.read())
         sdf = SystemDescription(board.arch, board.paddr_top)
         Sddf(args.sddf)
-        generate_arm(sdf, args.sdf, args.output, board, dtb)
+        generate_arm(sdf, args.sdf, args.output, board, dtb, cdtb)
         raise SystemExit(0)
     # As in libvmm/examples/virtio_pci: the physical regions sdfgen allocates on its own
     # go below this address, away from the fixed ones of the virtio drivers

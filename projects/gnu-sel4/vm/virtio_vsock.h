@@ -45,6 +45,9 @@ struct virtio_vsock_device {
 bool virtio_pci_vsock_init(struct virtio_vsock_device *vs, uint16_t pci_bus, uint16_t pci_dev,
                            irq_routing_info_t irq_routing_info, serial_queue_handle_t *to_vm,
                            serial_queue_handle_t *from_vm, int ch);
+bool virtio_mmio_vsock_init(struct virtio_vsock_device *vs, uintptr_t region_base, uintptr_t region_size,
+                            irq_routing_info_t irq_routing_info, serial_queue_handle_t *to_vm,
+                            serial_queue_handle_t *from_vm, int ch);
 
 /* posix_server notified: data to send to the VM, or room it made in from_vm */
 bool virtio_vsock_notified(struct virtio_vsock_device *vs);

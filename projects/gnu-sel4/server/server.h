@@ -169,6 +169,7 @@ extern uintptr_t client_buf;        /* its shared buffer (in its slot's window) 
 #define BRIDGE_CH    22             /* SERVER_BRIDGE_CHANNEL_ID in meta.py (to CLIENT_VMM) */
 #define NET_CH       23             /* SERVER_NET_CHANNEL_ID in meta.py (to netstack) */
 #define NET_LEASE_CH 24             /* SERVER_LEASE_CHANNEL_ID: netstack obtained/renewed the DHCP lease */
+#define FBCON_CH     25             /* SERVER_FBCON_CHANNEL_ID: fbcon input / VT switch */
 #define PROC_INDEX(p) ((int)((p) - procs))
 /* A set of processes waiting for something: bit = process index */
 typedef unsigned __int128 waitmask_t;    /* NPROC bits */
@@ -209,6 +210,7 @@ uint64_t mem_free(void);
 bool slot_make(int s);
 seL4_CPtr slot_tcb(int s);
 void slot_signal(int s);
+bool sfd_signal(int pid, int sig);
 void slot_suspend(int s);                      /* stopped (SIGSTOP) until slot_resume */
 void slot_resume(int s);
 void slot_halt(int s);                         /* it runs no more: exit (wasm: its worker ends) */
@@ -297,13 +299,14 @@ int  bridge_poll(int sid, bool want_in, bool want_out, bool wait);
 #define NTTY 17
 void tty_init(void);
 void tty_notified(unsigned ch);
+void fbdev_notified(unsigned ch);
 long tty_open(const char *abs, uint32_t flags, bool *master);   /* -> tty index or -errno */
 void tty_close(int tty, bool master);
 int  tty_pts_number(const char *abs);       /* "/dev/pts/<n>" -> n, or -1 */
 bool tty_exists(int tty);
 long tty_read(int tty, size_t len);          /* data -> client_buf */
 long tty_write(int tty, const char *data, size_t len);
-long pty_master_read(int tty, size_t len);
+long pty_master_read(int tty, size_t len, bool nonblock);
 long pty_master_write(int tty, const char *data, size_t len);
 long tty_ioctl(int tty, bool master, long req, long arg);   /* structures in client_buf */
 int  tty_poll(int tty, bool want_in, bool want_out, bool wait);

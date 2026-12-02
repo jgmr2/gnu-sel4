@@ -160,3 +160,75 @@ short tfd_poll(struct ofile *f, bool in, bool wait)
     if (wait && in) t->rwait |= WAIT_BIT(cur);
     return 0;
 }
+
+/* ---------------- signalfd ---------------- */
+
+struct sfd sfds[NSFD];
+
+long sfd_new(long ufd, uint64_t mask, long flags)
+{
+    mask &= ~(SIGBIT(SIGKILL) | SIGBIT(SIGSTOP));
+    if (ufd >= 0) {
+        if (ufd >= NFD || cur->fdt[ufd].of < 0) return -EBADF;
+        struct ofile *f = &ofiles[cur->fdt[ufd].of];
+        if (f->type != OF_SIGNALFD) return -EINVAL;
+        sfds[f->ino].mask = mask;
+        f->flags = 0 | (flags & O_NONBLOCK);
+        return ufd;
+    }
+    int i = 0;
+    while (i < NSFD && sfds[i].used) i++;
+    if (i == NSFD) return -ENFILE;
+    int of = ofile_alloc(OF_SIGNALFD);
+    if (of < 0) return -ENFILE;
+    sfds[i] = (struct sfd){ .used = true, .pid = cur->pid, .mask = mask };
+    ofiles[of].ino = i;
+    ofiles[of].flags = 0 | (flags & O_NONBLOCK);
+    int fd = fd_alloc(of, 0, flags & O_CLOEXEC);
+    if (fd < 0) { ofile_release(of); return fd; }
+    return fd;
+}
+
+bool sfd_signal(int pid, int sig)
+{
+    uint64_t bit = SIGBIT(sig);
+    bool hit = false;
+    for (int i = 0; i < NSFD; i++) {
+        if (sfds[i].used && sfds[i].pid == pid && (sfds[i].mask & bit)) {
+            sfds[i].pending |= bit;
+            proc_wake_mask(sfds[i].rwait);
+            sfds[i].rwait = 0;
+            hit = true;
+        }
+    }
+    return hit;
+}
+
+long sfd_read(struct ofile *f, size_t len)
+{
+    struct sfd *s = &sfds[f->ino];
+    if (len < 128) return -EINVAL;
+    uint64_t ready = s->pending & s->mask;
+    if (!ready) {
+        if (f->flags & O_NONBLOCK) return -EAGAIN;
+        s->rwait |= WAIT_BIT(cur);
+        return POSIX_RETRY;
+    }
+    int sig = __builtin_ctzll(ready) + 1;
+    s->pending &= ~SIGBIT(sig);
+    uint8_t info[128];
+    memset(info, 0, sizeof info);
+    uint32_t signo = (uint32_t)sig;
+    memcpy(info, &signo, 4);
+    memcpy((void *)client_buf, info, 128);
+    return 128;
+}
+
+short sfd_poll(struct ofile *f, bool in, bool wait)
+{
+    struct sfd *s = &sfds[f->ino];
+    if (!in) return 0;
+    if (s->pending & s->mask) return POLLIN;
+    if (wait) s->rwait |= WAIT_BIT(cur);
+    return 0;
+}

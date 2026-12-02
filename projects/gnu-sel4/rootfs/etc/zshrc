@@ -2,9 +2,13 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 fpath=(/usr/share/zsh/$ZSH_VERSION/functions $fpath)
-autoload -Uz compinit colors
-compinit -u
+autoload -Uz colors
 colors
+# compinit solo si ya existe cache o bajo demanda (evita 10s+ de carga al abrir wlterm)
+if [[ -f ~/.zcompdump && "$(tty 2>/dev/null)" != /dev/console ]]; then
+    autoload -Uz compinit
+    compinit -C -u
+fi
 bindkey -e                                   # emacs-style key bindings (Ctrl-A, Ctrl-E, Ctrl-R...)
 HISTFILE=~/.zsh_history HISTSIZE=2000 SAVEHIST=2000
 setopt HIST_IGNORE_DUPS SHARE_HISTORY AUTO_CD

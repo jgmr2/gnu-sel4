@@ -11,7 +11,7 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 log() { echo "init: $*"; echo "init: $*" >> /run-boot.log; }
-for m in virtio_blk ext4; do modprobe -q $m; done
+for m in virtio_mmio virtio_blk ext4; do modprobe -q $m; done
 R=/newroot
 mkdir -p $R
 
@@ -21,8 +21,9 @@ ram_root() {
 }
 
 if [ -b /dev/vda ]; then
-    # Requests of at most 128 KiB so the buffer shared with the disk driver (sDDF) does not overflow
-    echo 128 > /sys/block/vda/queue/max_sectors_kb
+    # Requests of at most 32 KiB and 8 in flight so the 2 MiB sDDF blk buffer never overflows
+    echo 32 > /sys/block/vda/queue/max_sectors_kb
+    echo 8 > /sys/block/vda/queue/nr_requests 2>/dev/null || true
     # An ext2/3/4 superblock: its magic, 0xEF53, at byte 1080
     if [ "$(dd if=/dev/vda bs=1 skip=1080 count=2 2>/dev/null | od -An -tx2 | tr -d ' ')" = ef53 ]; then
         # 1: errors corrected, 2: corrected, reboot advised; only 4 and up leave errors behind.

@@ -429,7 +429,7 @@ long tty_write(int i, const char *data, size_t len)
 
 /* ---------------- the master side ---------------- */
 
-long pty_master_read(int i, size_t len)
+long pty_master_read(int i, size_t len, bool nonblock)
 {
     struct tty *t = tty_at(i);
     if (!t) return -EIO;
@@ -442,6 +442,7 @@ long pty_master_read(int i, size_t len)
     }
     if (!t->out_len) {
         if (t->slave_opens <= 0 && !t->locked) return -EIO;   /* as Linux: the slave was closed */
+        if (nonblock) return -EAGAIN;
         t->m_readers |= WAIT_BIT(cur);
         return POSIX_RETRY;
     }

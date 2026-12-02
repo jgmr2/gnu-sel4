@@ -1,0 +1,13 @@
+{"ts": "2026-12-02T16:08:39.859112+00:00", "prompt": "Fases 0b, 1b, 2 y 3 en ARM64 local", "scope": "local"}
+{"ts": "2026-12-02T16:18:23.281386+00:00", "prompt": "Fase 4: terminal nativa Wayland (wlterm) reutilizando term.c y keymap.c", "scope": "local"}
+{"ts": "2026-12-02T16:38:43.835985+00:00", "prompt": "Fix compositor fb_var stack overwrite y wlterm POLLHUP", "scope": "local"}
+{"ts": "2026-12-02T17:22:07.646252+00:00", "prompt": "Fix wlterm spawn_shell after configure y clear on exit", "scope": "local"}
+{"ts": "2026-12-02T17:28:54.981617+00:00", "prompt": "Ventanas arrastrables/cerrables y auto-login al escritorio Wayland", "scope": "local"}
+{"ts": "2026-12-02T17:38:06.964719+00:00", "prompt": "Mover arranque grafico a /etc/zlogin", "scope": "local"}
+{"ts": "2026-12-02T18:29:09.621713+00:00", "prompt": "Fix fbdev_flush shm id 0 bug (1-based f->ino)", "scope": "local"}
+{"ts": "2026-12-02T18:33:56.017723+00:00", "prompt": "compinit -C -u y configure inicial de ventana completa", "scope": "local"}
+{"ts": "2026-12-02T19:24:28.796308+00:00", "prompt": "Fix pty_master_read O_NONBLOCK in posix_server so wlterm shows zsh prompt", "scope": "local"}
+{"ts": "2026-12-02T20:23:33.520276+00:00", "prompt": "Port CLIENT_VMM and Alpine/Docker aarch64 VM to qemu-arm and verify linux uname -a", "scope": "local"}
+{"ts": "2026-12-02T20:45:01.096949+00:00", "prompt": "Clean unused AI files and run ARM64 testall + network/9pd verification", "scope": "local"}
+{"ts": "2026-12-02T20:49:14.439195+00:00", "prompt": "Update TODO.md and README.md with current ARM64 state", "scope": "local"}
+{"ts": "2026-12-02T21:17:56.607422+00:00", "prompt": "Build latitude7390 live ISO with photo-friendly diagnostics and Wayland parity", "scope": "local"}

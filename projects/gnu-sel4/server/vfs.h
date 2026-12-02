@@ -72,6 +72,7 @@ extern uintptr_t fs_buf, net_buf;
 enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_LINUX, OF_SOCKET,
        OF_PROCDIR, OF_PROCFILE,        /* /proc (procfs.c): identified by its path */
        OF_EVENTFD, OF_TIMERFD,         /* counters and timers that are read like files */
+       OF_SIGNALFD,                    /* signalfd: signals as a readable fd */
        OF_EPOLL,                       /* placeholder: the interest set lives in the runtime */
        OF_USOCK,                       /* local socket (AF_UNIX) */
        OF_SHM,                         /* memfd: shared memory (mem.c) */
@@ -79,7 +80,9 @@ enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_LINUX
        OF_RANDOM,                      /* /dev/urandom, /dev/random (RDRAND) */
        OF_ZERO,                        /* /dev/zero */
        OF_BLK,                         /* /dev/root: the ext2 partition, raw (e2fsprogs) */
-       OF_PTM };                       /* a pseudo-terminal's master side (/dev/ptmx); ino = tty */
+       OF_PTM,                         /* a pseudo-terminal's master side (/dev/ptmx); ino = tty */
+       OF_FB,                          /* /dev/fb0: framebuffer (fbdev.c) */
+       OF_INPUT };                     /* /dev/input/event0..1: evdev (fbdev.c) */
 
 /* Is the path under /proc? */
 static inline bool is_proc(const char *abs)
@@ -131,8 +134,17 @@ struct tfd {
     uint64_t next, interval, expirations;
     waitmask_t rwait;
 };
+/* signalfd: masked signals queued as 128-byte signalfd_siginfo */
+#define NSFD 32
+struct sfd {
+    bool used;
+    int pid;
+    uint64_t mask, pending;
+    waitmask_t rwait;
+};
 extern struct evfd evfds[NEVFD];
 extern struct tfd tfds[NTFD];
+extern struct sfd sfds[NSFD];
 
 /* poll(): struct pollfd[] in the buffer */
 #define POLLIN   0x001
@@ -169,6 +181,7 @@ extern uint32_t last_uid, last_gid;            /* owner of what fs_lookup found 
 long write_file(const char *abs, const char *data, size_t len);   /* as the server (root) */
 short evfd_poll(struct ofile *f, short events, bool in, bool out, bool wait);
 short tfd_poll(struct ofile *f, bool in, bool wait);
+short sfd_poll(struct ofile *f, bool in, bool wait);
 short sock_poll(struct ofile *f, short events, bool wait);
 long sock_syscall(long nr, struct ofile *f, long a2, long a3, long a4, long a5, long a6);
 long usock_syscall(long nr, struct ofile *f, long a2, long a3, long a4, long a5, long a6);
@@ -179,6 +192,18 @@ long do_pipe(long flags);
 long evfd_new(uint64_t init, long flags);
 long evfd_read(struct ofile *f, size_t len);
 long evfd_write(struct ofile *f, size_t len);
+long sfd_new(long ufd, uint64_t mask, long flags);
+long sfd_read(struct ofile *f, size_t len);
+bool sfd_signal(int pid, int sig);
+long fbdev_mmap_id(struct ofile *f);
+void fbdev_flush(struct ofile *f);
+void fbdev_close(struct ofile *f);
+long fbdev_read(struct ofile *f, size_t len, uint64_t off, bool update_off);
+long fbdev_write(struct ofile *f, size_t len, uint64_t off, bool update_off);
+long fbdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
+long evdev_read(struct ofile *f, struct proc *p, size_t len);
+short evdev_poll(struct ofile *f, struct proc *p, short events);
+long evdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
 long fd_close(long fd);
 long fifo_open(uint32_t ino, uint32_t flags, const char *abs);
 long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3);

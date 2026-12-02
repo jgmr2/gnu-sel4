@@ -80,6 +80,8 @@ void ofile_release(int of)
     if (f->type == OF_SOCKET) net_call(NET_OP_CLOSE, f->ino, 0, 0, 0);
     if (f->type == OF_EVENTFD) evfds[f->ino].used = false;
     if (f->type == OF_TIMERFD) { tfds[f->ino].used = false; timer_rearm(); }
+    if (f->type == OF_SIGNALFD) sfds[f->ino].used = false;
+    if (f->type == OF_FB) fbdev_close(f);
     int type = f->type;
     f->type = OF_FREE;
     if (type == OF_USOCK) usock_free(f->ino);           /* it may release descriptors in transit */
@@ -376,6 +378,8 @@ static int dev_type(const char *abs)
 #endif
     if (!strcmp(abs, "/dev/kmsg")) return OF_KMSG;     /* messages to the serial port */
     if (!strcmp(abs, "/dev/urandom") || !strcmp(abs, "/dev/random")) return OF_RANDOM;
+    if (!strcmp(abs, "/dev/fb0")) return OF_FB;
+    if (!strcmp(abs, "/dev/input/event0") || !strcmp(abs, "/dev/input/event1")) return OF_INPUT;
     return OF_FREE;
 }
 
@@ -513,6 +517,8 @@ static long do_open(long dirfd, uint32_t flags, uint32_t mode)
         if (t < 0) return t;
         ino = t;
         type = master ? OF_PTM : OF_TTY;
+    } else if (type == OF_INPUT) {
+        ino = (abs[16] == '1') ? 1 : 0;                 /* event0 = kbd, event1 = mouse */
     }
     int of = ofile_alloc(type);
     if (of < 0) {
@@ -551,7 +557,7 @@ static long do_read(long fd, size_t len, bool positional, uint64_t pos, uintptr_
     if (!f) return -EBADF;
     switch (f->type) {
     case OF_TTY:    return positional ? -ESPIPE : tty_read(f->ino, len);
-    case OF_PTM:    return positional ? -ESPIPE : pty_master_read(f->ino, len);
+    case OF_PTM:    return positional ? -ESPIPE : pty_master_read(f->ino, len, (f->flags & O_NONBLOCK) != 0);
     case OF_NULL:   return 0;
     case OF_ZERO:   if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE; memset((void *)client_buf, 0, len); return len;
     case OF_DIR:    return -EISDIR;
@@ -591,6 +597,9 @@ static long do_read(long fd, size_t len, bool positional, uint64_t pos, uintptr_
     }
     case OF_EVENTFD: return evfd_read(f, len);
     case OF_TIMERFD: return tfd_read(f, len);
+    case OF_SIGNALFD: return sfd_read(f, len);
+    case OF_FB:       return fbdev_read(f, len, positional ? pos : f->off, !positional);
+    case OF_INPUT:    return positional ? -ESPIPE : evdev_read(f, cur, len);
     case OF_EPOLL:   return -EINVAL;
     case OF_PROCDIR: return -EISDIR;
     case OF_PROCFILE: {
@@ -677,7 +686,8 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
         return r;
     }
     case OF_EVENTFD: return evfd_write(f, len);
-    case OF_TIMERFD: case OF_EPOLL: return -EINVAL;
+    case OF_FB:      return fbdev_write(f, len, positional ? pos : f->off, !positional);
+    case OF_TIMERFD: case OF_SIGNALFD: case OF_EPOLL: case OF_INPUT: return -EINVAL;
     }
     if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
@@ -772,7 +782,7 @@ static long do_fstat(long fd)
         ((uint64_t *)client_buf)[7] = 4096;
         return 0;
     }
-    if (f->type == OF_EVENTFD || f->type == OF_TIMERFD || f->type == OF_EPOLL) {   /* "anon_inode" */
+    if (f->type == OF_EVENTFD || f->type == OF_TIMERFD || f->type == OF_SIGNALFD || f->type == OF_EPOLL) {   /* "anon_inode" */
         memset((void *)client_buf, 0, K_STAT_SIZE);
         ((uint32_t *)client_buf)[6] = 0600;
         ((uint64_t *)client_buf)[2] = 1;
@@ -784,7 +794,7 @@ static long do_fstat(long fd)
         return 0;
     }
     if (f->type == OF_TTY || f->type == OF_PTM || f->type == OF_NULL || f->type == OF_LINUX || f->type == OF_KMSG ||
-        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK) {
+        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK || f->type == OF_FB || f->type == OF_INPUT) {
         int t = f->type;
         dev_stat(t == OF_TTY || t == OF_PTM || t == OF_ZERO || t == OF_BLK ? t : OF_NULL,
                  t == OF_TTY ? tty_rdev(f->ino) : 0);
@@ -1039,6 +1049,12 @@ static short fd_poll(int fd, short events, bool wait)
     case OF_TIMERFD:
         r = tfd_poll(f, in, wait);
         break;
+    case OF_SIGNALFD:
+        r = sfd_poll(f, in, wait);
+        break;
+    case OF_INPUT:
+        r = evdev_poll(f, wait ? cur : NULL, events);
+        break;
     case OF_EPOLL:                         /* epoll nested in poll: never ready (not implemented) */
         break;
     case OF_USOCK:
@@ -1205,6 +1221,7 @@ bool vfs_handles(long nr)
     case __NR_shutdown: case __NR_setsockopt: case __NR_getsockopt:
     case __NR_getsockname: case __NR_getpeername: case __NR_socketpair:
     case __NR_eventfd: case __NR_eventfd2: case __NR_timerfd_create:
+    case __NR_signalfd: case __NR_signalfd4:
     case __NR_timerfd_settime: case __NR_timerfd_gettime:
     case __NR_epoll_create: case __NR_epoll_create1:
     case __NR_memfd_create: case __NR_mmap: case __NR_flock:
@@ -1315,12 +1332,19 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
             if (n >= 0) microkit_mr_set(1, n);
             return n < 0 ? n : 0;
         }
+        if (f->type == OF_FB) return fbdev_ioctl(f, cur, a2, a3);
+        if (f->type == OF_INPUT) return evdev_ioctl(f, cur, a2, a3);
         return f->type == OF_TTY || f->type == OF_PTM ? tty_ioctl(f->ino, f->type == OF_PTM, a2, a3) : -ENOTTY;
     case __NR_dup:        return do_dup(a1, 0, false, false);
     case __NR_dup2:       return do_dup(a1, a2, true, false);
     case __NR_dup3:       return a1 == a2 ? -EINVAL : do_dup(a1, a2, true, a3 & O_CLOEXEC);
     case __NR_fsync:                                   /* fs_ext2 writes back: to the disk now */
-    case __NR_fdatasync:  return fd_get(a1) ? fs_call(FS_OP_SYNC, 0, 0, 0) : -EBADF;
+    case __NR_fdatasync: {
+        f = fd_get(a1);
+        if (!f) return -EBADF;
+        if (f->type == OF_FB) { fbdev_flush(f); return 0; }
+        return fs_call(FS_OP_SYNC, 0, 0, 0);
+    }
     case __NR_sync:       fs_call(FS_OP_SYNC, 0, 0, 0); return 0;
     case __NR_mount: {    /* only "mount -o remount,ro|rw /": MS_REMOUNT [| MS_RDONLY]; root only */
         if (cur->euid != 0) return -EPERM;
@@ -1361,15 +1385,22 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         if (fd < 0) ofile_release(of);
         return fd;
     }
-    case __NR_mmap:                                    /* shared memfd only; the runtime does the rest */
+    case __NR_mmap:                                    /* shared memfd or /dev/fb0; the runtime does the rest */
         f = fd_get(a5);
         if (!f) return -EBADF;
-        if (f->type != OF_SHM || !(a4 & 1)) return -ENODEV;   /* MAP_SHARED */
+        if (!(a4 & 1)) return -ENODEV;                 /* MAP_SHARED */
+        if (f->type == OF_FB) {
+            long id = fbdev_mmap_id(f);
+            return id < 0 ? id : mem_shm_map(cur->slot, (int)id, a1, a2, a6, a3 & 2);
+        }
+        if (f->type != OF_SHM) return -ENODEV;
         return mem_shm_map(cur->slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */
     case __NR_flock:                                   /* file locks: a single user, accepted */
         return fd_get(a1) ? 0 : -EBADF;
     case __NR_eventfd:         return evfd_new(a1, 0);
     case __NR_eventfd2:        return evfd_new(a1, a2);
+    case __NR_signalfd:        return sfd_new(a1, a2, 0);
+    case __NR_signalfd4:       return sfd_new(a1, a2, a4);
     case __NR_timerfd_create:  return tfd_new(a2);
     case __NR_epoll_create:
     case __NR_epoll_create1: {
@@ -1525,6 +1556,7 @@ long vfs_fd_describe(struct proc *p, int fd, char *out, size_t max)
     case OF_USOCK:   n = sddf_snprintf(out, max, "socket:[%u]", 0x10000 + f->ino); break;
     case OF_EVENTFD: n = sddf_snprintf(out, max, "anon_inode:[eventfd]"); break;
     case OF_TIMERFD: n = sddf_snprintf(out, max, "anon_inode:[timerfd]"); break;
+    case OF_SIGNALFD: n = sddf_snprintf(out, max, "anon_inode:[signalfd]"); break;
     case OF_EPOLL:   n = sddf_snprintf(out, max, "anon_inode:[eventpoll]"); break;
     case OF_SHM:     n = sddf_snprintf(out, max, "/memfd: (deleted)"); break;
     case OF_TTY:     { char nm[24]; tty_name(f->ino, nm, sizeof nm); n = sddf_snprintf(out, max, "%s", nm); break; }

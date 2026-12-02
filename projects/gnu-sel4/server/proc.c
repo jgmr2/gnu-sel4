@@ -788,6 +788,7 @@ void proc_signal(struct proc *p, int sig)
     if (sig == SIGKILL) { proc_exit(p, sig); return; }
     if (sig == SIGCONT) proc_continue(p);            /* always, even when ignored or caught */
     if (sig == SIGSTOP) { proc_stop(p, sig); return; }
+    if (sfd_signal(p->pid, sig)) return;
     if (p->sig_ignored & bit) return;
     if (p->sig_caught & bit) {
         p->sig_pending |= bit;

@@ -1,0 +1,13 @@
+# /etc/zlogin: al iniciar sesion en consola, lanza el entorno grafico Wayland
+# Con soporte de hot-reload: si compositor sale con codigo != 0 (ej. SIGTERM por hotreload),
+# se relanza automaticamente sin reiniciar QEMU ni Docker.
+if [[ -z "$WAYLAND_DISPLAY" && -x /bin/compositor && -e /dev/fb0 ]]; then
+    if [[ "$(tty 2>/dev/null)" == /dev/console ]]; then
+        while true; do
+            XDG_RUNTIME_DIR=/tmp /bin/compositor --term
+            rc=$?
+            [[ $rc -eq 0 ]] && break
+            sleep 0.2
+        done
+    fi
+fi

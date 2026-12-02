@@ -20,9 +20,8 @@ export MICROKIT_SDK    ?= $(DEPS)/sdk/microkit-sdk-2.3.1
 # make LINUX_VM=no (also run, test): no Linux VM, on a kernel without VT-x, for machines that
 # cannot give seL4 VT-x (CI runners, AMD hosts); in build-novm/ (system.mk)
 export LINUX_VM        ?= yes
-# make PLATFORM=qemu-arm: the ARM64 build (TODO item 16), for QEMU's virt machine, without the VM
+# make PLATFORM=qemu-arm: the ARM64 build (TODO item 16), for QEMU's virt machine (with optional Linux VM)
 ifeq ($(PLATFORM),qemu-arm)
-export LINUX_VM        := no
 export MICROKIT_BOARD  := qemu_virt_aarch64
 else ifeq ($(LINUX_VM),no)
 export MICROKIT_BOARD  := x86_64_generic
@@ -92,22 +91,23 @@ vm-lock:
 # Graphical console (default): a QEMU window with screen and keyboard; messages from the
 # kernel and the components still go to this terminal (Ctrl-a x closes QEMU).
 # make CONSOLE=serial: everything over the serial port (build with the same CONSOLE).
-CONSOLE ?= graphical
+export CONSOLE ?= graphical
 ifeq ($(CONSOLE),serial)
 DISPLAY_OPTS := -nographic
+ARM_EXTRA_OPTS :=
 else
 DISPLAY_OPTS := -display gtk -vga none -device bochs-display,addr=0x5
+ARM_EXTRA_OPTS := -device bochs-display,addr=0x5 -device virtio-keyboard-device,bus=virtio-mmio-bus.2 -device virtio-tablet-device,bus=virtio-mmio-bus.3
 endif
 
 # SERIAL_OPTS: where the serial console goes (tools/web/run.sh: a socket for the browser page)
 SERIAL_OPTS ?= -serial mon:stdio
-# ARM: no screen of its own yet (fbcon is x86's); tools/web/run.sh shows its console over VNC
 ARM_DISPLAY_OPTS ?= -display none
 run:
 	@test -f $(IMAGE) || { echo "Missing $(IMAGE): build with ../../dev.sh make"; exit 1; }
 ifeq ($(PLATFORM),qemu-arm)
 	qemu-system-aarch64 -machine virt,virtualization=on -cpu cortex-a57 -m 2G $(SERIAL_OPTS) \
-		-device loader,file=$(IMAGE),addr=0x70000000,cpu-num=0 $(ARM_DISPLAY_OPTS) \
+		-device loader,file=$(IMAGE),addr=0x70000000,cpu-num=0 $(ARM_DISPLAY_OPTS) $(ARM_EXTRA_OPTS) \
 		-global virtio-mmio.force-legacy=false \
 		-drive file=$(dir $(realpath disk.img))disk-arm.img,format=raw,if=none,id=hd \
 		-device virtio-blk-device,drive=hd,bus=virtio-mmio-bus.1 \

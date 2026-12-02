@@ -1,0 +1,11 @@
+fecha	cambio	lineas_tocadas	tokens_estimados
+2026-12-02	Fase 1b: signalfd, epoll anidado en poll, AF_UNIX SEQPACKET, /dev/shm	145	2200
+2026-12-02	Fase 0b: fbcon ARM64 (bochs-display + virtio-input), keymap Latam, raton PS/2, /dev/fb0 y /dev/input	580	6500
+2026-12-02	Fase 2: libffi, libwayland-server/client, xdg-shell, latam.xkb, wltest	260	3800
+2026-12-02	Fase 3: compositor Wayland en C (epoll 60Hz, wl_shm, xdg-shell, tiling i3) + wldemo + fbtest/testall	620	7200
+2026-12-02	Fase 4: wlterm (terminal nativa Wayland reutilizando console/term.c, console/keymap.c y font_spleen.h) + Alt+Enter en compositor	235	2800
+2026-12-02	AI Docker (gnu-sel4-ai + gemini-cli + puente PTY 2225) y hot-reload ARM64 (hotreload.sh + /bin/ai + /etc/zlogin)	210	2500
+2026-12-02	Fix O_NONBLOCK en pty_master_read (server/tty.c, vfs.c) + prompt wlterm verificado + usuario test (1234)	42	900
+2026-12-02	Port CLIENT_VMM (virtio-mmio + virtio_vsock) y Alpine 3.24 + Docker aarch64 a qemu-arm; linux uname -a verificado	310	3400
+2026-12-02	Actualizacion de TODO.md y README.md con estado ARM64 (Wayland + CLIENT_VMM + Docker aarch64)	35	650
+2026-12-02	Paridad x86_64/latitude7390 + diagnosticos en pantalla (TSC/HPET, timeout 5 sleep 1, qrlog) + ISO Ventoy 149M	25	500

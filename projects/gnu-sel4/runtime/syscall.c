@@ -628,8 +628,9 @@ static long sys_nanosleep(long clk, int abs, const struct timespec *req)
     }
 }
 
-/* poll(): the array travels through the buffer; the timeout is recomputed on every retry */
-static long sys_poll(struct pollfd *fds, unsigned long nfds, int64_t timeout_ns)
+/* poll(): the array travels through the buffer; the timeout is recomputed on every retry.
+ * Also expands nested epoll fds (whose interest sets live in the process) into flat pollfds. */
+static long sys_poll_raw(struct pollfd *fds, unsigned long nfds, int64_t timeout_ns)
 {
     if (nfds * sizeof(struct pollfd) > POSIX_BUF_SIZE) return -EINVAL;
     uint64_t deadline = timeout_ns > 0 ? now_ns() + timeout_ns : 0;
@@ -667,6 +668,50 @@ static struct epoll_set *ep_get(int epfd)
 {
     for (int i = 0; i < nepolls; i++) if (epolls[i].epfd == epfd) return &epolls[i];
     return NULL;
+}
+
+static long sys_poll(struct pollfd *fds, unsigned long nfds, int64_t timeout_ns)
+{
+    unsigned long total = 0;
+    int has_ep = 0;
+    for (unsigned long i = 0; i < nfds; i++) {
+        struct epoll_set *e = fds[i].fd >= 0 ? ep_get(fds[i].fd) : NULL;
+        if (e) { has_ep = 1; total += (unsigned long)e->n; }
+        else total++;
+    }
+    if (!has_ep) return sys_poll_raw(fds, nfds, timeout_ns);
+    if (total == 0) return sys_poll_raw(fds, 0, timeout_ns);
+    struct pollfd *flat = malloc(total * sizeof *flat);
+    if (!flat) return -ENOMEM;
+    unsigned long k = 0;
+    for (unsigned long i = 0; i < nfds; i++) {
+        fds[i].revents = 0;
+        struct epoll_set *e = fds[i].fd >= 0 ? ep_get(fds[i].fd) : NULL;
+        if (e) {
+            for (int j = 0; j < e->n; j++)
+                flat[k++] = (struct pollfd){ .fd = e->it[j].fd, .events = (short)(e->it[j].events & (EPOLLIN | EPOLLOUT | EPOLLPRI)) };
+        } else {
+            flat[k++] = fds[i];
+        }
+    }
+    long r = sys_poll_raw(flat, k, timeout_ns);
+    long ready = 0;
+    if (r > 0) {
+        k = 0;
+        for (unsigned long i = 0; i < nfds; i++) {
+            struct epoll_set *e = fds[i].fd >= 0 ? ep_get(fds[i].fd) : NULL;
+            if (e) {
+                for (int j = 0; j < e->n; j++, k++)
+                    if (flat[k].revents) fds[i].revents |= POLLIN;
+                if (fds[i].revents) ready++;
+            } else {
+                fds[i].revents = flat[k++].revents;
+                if (fds[i].revents) ready++;
+            }
+        }
+    }
+    free(flat);
+    return r < 0 ? r : ready;
 }
 
 static void ep_forget(int fd)
@@ -1366,6 +1411,10 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
     case SYS_epoll_wait:
     case SYS_epoll_pwait:    return sys_epoll_wait(a1, (struct epoll_event *)a2, a3, (int)a4 < 0 ? -1 : (int64_t)(int)a4 * 1000000);
     case SYS_epoll_pwait2:   return sys_epoll_wait(a1, (struct epoll_event *)a2, a3, ts_ns((const struct timespec *)a4));
+#ifdef SYS_signalfd
+    case SYS_signalfd:       return server_call(SYS_signalfd4, a1, a2 ? *(const uint64_t *)a2 : 0, 0, 0, 0, 0);
+#endif
+    case SYS_signalfd4:      return server_call(SYS_signalfd4, a1, a2 ? *(const uint64_t *)a2 : 0, 0, a4, 0, 0);
     case SYS_close:          ep_forget(a1); return server_call(SYS_close, a1, 0, 0, 0, 0, 0);
     case SYS_timerfd_settime: return sys_timerfd_settime(a1, a2, (const struct itimerspec *)a3, (struct itimerspec *)a4);
     case SYS_timerfd_gettime: return sys_timerfd_gettime(a1, (struct itimerspec *)a2);

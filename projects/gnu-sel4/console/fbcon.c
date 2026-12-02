@@ -1,14 +1,8 @@
 /*
  * fbcon: the GNU/seL4 graphical console. To the rest of the system it is the
  * sDDF "serial driver" (same queues as the UART), so posix_server's terminal
- * and switching to the VM console work the same; but instead of a serial port
- * it uses the screen and the keyboard:
- *
- *   output   tx queue -> terminal emulator (term.c) -> framebuffer
- *   input    PS/2 keyboard (i8042, IRQ 1) -> bytes like xterm's -> rx queue
- *
- * Screen: QEMU bochs-display (VBE "dispi" registers over MMIO, 32-bit linear
- * framebuffer). Font: Spleen 8x16. Keyboard: US layout.
+ * and switching to the VM console work the same; plus shared fbcon_ipc for
+ * /dev/fb0, /dev/input/event0..1, virtual consoles, and Latam/US keymaps.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
@@ -17,36 +11,49 @@
 #include <microkit.h>
 #include <sddf/serial/queue.h>
 #include <sddf/serial/config.h>
+#include <sel4posix/fbcon_ipc.h>
 #include "term.h"
+#include "keymap.h"
 #include "font_spleen.h"
+#ifdef __aarch64__
+#include "vinput.h"
+#endif
 
 __attribute__((__section__(".serial_driver_config"))) serial_driver_config_t config;
 
 /* Regions and resources (meta.py) */
 uintptr_t fb_base;                  /* linear framebuffer */
 uintptr_t fb_regs;                  /* bochs-display MMIO registers */
-#define KBD_IRQ_CH   10
-#define IOPORT_DATA  0              /* 0x60 */
-#define IOPORT_CMD   1              /* 0x64 */
+uintptr_t fb_ipc_vaddr;             /* struct fbcon_ipc shared with posix_server */
+#ifdef __aarch64__
+uintptr_t fb_ecam;                  /* bochs-display PCIe ECAM config page */
+uintptr_t input_mmio;               /* virtio-mmio page 0x0a000000 */
+uintptr_t input_dma;                /* 64 KiB DMA region at INPUT_DMA_PADDR */
+#define INPUT_DMA_PADDR 0x58000000ULL
+#endif
 
-/* The screen (meta.py's platform, make PLATFORM=...): QEMU's bochs-display is set to this mode
- * through its registers; on real hardware (FB_LINEAR) the firmware's GOP mode is used as it is */
+#define KBD_IRQ_CH    10
+#define MOUSE_IRQ_CH  11
+#define SERVER_CH     12
+#define IOPORT_DATA   0             /* 0x60 */
+#define IOPORT_CMD    1             /* 0x64 */
+
 #ifndef FB_W
 #define FB_W 1280
 #define FB_H 800
 #endif
 #ifndef FB_STRIDE
-#define FB_STRIDE FB_W                      /* pixels per line */
+#define FB_STRIDE FB_W
 #endif
 #ifndef FONT_SCALE
 #define FONT_SCALE 1
 #endif
 
 static serial_queue_handle_t rx_q, tx_q;
+static struct fbcon_ipc *fb_ipc;
 
 /* ---------------- screen ---------------- */
 
-/* Bochs VBE "dispi": 16-bit register i at fb_regs + 0x500 + 2 * i */
 enum { VBE_XRES = 1, VBE_YRES, VBE_BPP, VBE_ENABLE, VBE_BANK, VBE_VIRT_W, VBE_VIRT_H, VBE_XOFF, VBE_YOFF };
 static void vbe(int i, uint16_t v) { *(volatile uint16_t *)(fb_regs + 0x500 + 2 * i) = v; }
 
@@ -56,6 +63,18 @@ static void display_init(void)
     for (size_t i = 0; i < (size_t)FB_STRIDE * FB_H; i++) ((volatile uint32_t *)fb_base)[i] = 0;
     return;
 #endif
+#ifdef __aarch64__
+    if (fb_ecam) {
+        volatile uint32_t *cfg32 = (volatile uint32_t *)fb_ecam;
+        volatile uint16_t *cfg16 = (volatile uint16_t *)fb_ecam;
+        uint32_t bar0 = cfg32[0x10 / 4];
+        cfg32[0x10 / 4] = 0x10000000U;
+        if ((bar0 & 0x6U) == 0x4U) cfg32[0x14 / 4] = 0;
+        cfg32[0x18 / 4] = 0x11000000U;      /* BAR2: MMIO registers */
+        cfg16[0x04 / 2] = 0x0002;           /* Command: Memory Space Enable */
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+#endif
     vbe(VBE_ENABLE, 0);
     vbe(VBE_XRES, FB_W);
     vbe(VBE_YRES, FB_H);
@@ -64,7 +83,7 @@ static void display_init(void)
     vbe(VBE_VIRT_H, FB_H);
     vbe(VBE_XOFF, 0);
     vbe(VBE_YOFF, 0);
-    vbe(VBE_ENABLE, 0x01 | 0x40);          /* enabled, linear framebuffer */
+    vbe(VBE_ENABLE, 0x01 | 0x40);
 }
 
 static const uint8_t *glyph(uint32_t ch)
@@ -80,6 +99,7 @@ static const uint8_t *glyph(uint32_t ch)
 
 void fb_draw_cell(int col, int row, uint32_t ch, uint32_t fg, uint32_t bg, int attrs)
 {
+    if (fb_ipc && fb_ipc->fb_owner) return;
     if ((attrs & ATTR_REVERSE) ^ ((attrs & ATTR_CURSOR) ? ATTR_REVERSE : 0)) {
         uint32_t t = fg; fg = bg; bg = t;
     }
@@ -127,126 +147,110 @@ static void tx_drain(void)
         got = true;
     }
     if (got) {
-        term_render();
+        if (!fb_ipc || !fb_ipc->fb_owner) term_render();
         if (serial_require_consumer_signal(&tx_q)) {
             serial_cancel_consumer_signal(&tx_q);
             microkit_notify(config.tx.id);
         }
     }
-    flush_rx();                             /* terminal replies (DA, CPR) */
+    flush_rx();
 }
 
-/* ---------------- PS/2 keyboard (set 1, translated by the i8042) ---------------- */
-
-static const char kmap[128] = {
-    0, 27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 127, '\t',
-    'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\r', 0, 'a', 's',
-    'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v',
-    'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.',
-};
-static const char kmap_shift[128] = {
-    0, 27, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 127, '\t',
-    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\r', 0, 'A', 'S',
-    'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|', 'Z', 'X', 'C', 'V',
-    'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.',
-};
-
-static bool shift_l, shift_r, ctrl, alt, caps, e0;
-
-static void key_seq(const char *s)
+static void on_vt_switch(int vt)
 {
-    size_t n = 0;
-    while (s[n]) n++;
-    send(s, n);
+    if (!fb_ipc) return;
+    fb_ipc->active_vt = (uint32_t)vt;
+    fb_ipc->vt_seq++;
+    fb_ipc->fb_owner = 0;
+    term_render();
+    microkit_notify(SERVER_CH);
 }
 
-static void key(uint8_t sc)
+/* ---------------- input (x86 PS/2 or ARM64 virtio-input) ---------------- */
+
+#ifdef __x86_64__
+static uint8_t m_pkt[3];
+static int m_idx;
+static uint8_t m_btns;
+
+static void i8042_wait_write(void) { for (int i = 0; i < 100000 && (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 2); i++); }
+static void i8042_wait_read(void) { for (int i = 0; i < 100000 && !(microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1); i++); }
+
+static void ps2_mouse_byte(uint8_t b)
 {
-    if (sc == 0xe0) { e0 = true; return; }
-    bool up = sc & 0x80, ext = e0;
-    sc &= 0x7f;
-    e0 = false;
-
-    switch (sc) {                               /* modifiers */
-    case 0x2a: if (!ext) shift_l = !up; return;
-    case 0x36: shift_r = !up; return;
-    case 0x1d: ctrl = !up; return;
-    case 0x38: alt = !up; return;
-    case 0x3a: if (!up) caps = !caps; return;
+    if (m_idx == 0 && !(b & 0x08)) return;
+    m_pkt[m_idx++] = b;
+    if (m_idx < 3) return;
+    m_idx = 0;
+    if (!fb_ipc) return;
+    int32_t dx = (int32_t)(int8_t)m_pkt[1];
+    int32_t dy = -(int32_t)(int8_t)m_pkt[2];
+    uint8_t btns = m_pkt[0] & 7;
+    if (dx) fbcon_ring_push(&fb_ipc->mouse, EV_REL, REL_X, dx);
+    if (dy) fbcon_ring_push(&fb_ipc->mouse, EV_REL, REL_Y, dy);
+    static const uint16_t bcode[3] = { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
+    for (int i = 0; i < 3; i++) {
+        if ((btns ^ m_btns) & (1 << i))
+            fbcon_ring_push(&fb_ipc->mouse, EV_KEY, bcode[i], (btns >> i) & 1);
     }
-    if (up) return;
-
-    if (ext) {                                  /* editing keys and arrows */
-        const char *s = NULL;
-        bool app = term_app_cursor();
-        switch (sc) {
-        case 0x48: s = app ? "\033OA" : "\033[A"; break;
-        case 0x50: s = app ? "\033OB" : "\033[B"; break;
-        case 0x4d: s = app ? "\033OC" : "\033[C"; break;
-        case 0x4b: s = app ? "\033OD" : "\033[D"; break;
-        case 0x47: s = app ? "\033OH" : "\033[H"; break;
-        case 0x4f: s = app ? "\033OF" : "\033[F"; break;
-        case 0x49: s = "\033[5~"; break;
-        case 0x51: s = "\033[6~"; break;
-        case 0x52: s = "\033[2~"; break;
-        case 0x53: s = "\033[3~"; break;
-        case 0x1c: s = "\r"; break;              /* keypad Enter */
-        case 0x35: s = "/"; break;
-        }
-        if (s) key_seq(s);
-        return;
-    }
-    static const char *const fkeys[12] = {
-        "\033OP", "\033OQ", "\033OR", "\033OS", "\033[15~", "\033[17~",
-        "\033[18~", "\033[19~", "\033[20~", "\033[21~", "\033[23~", "\033[24~",
-    };
-    if (sc >= 0x3b && sc <= 0x44) { key_seq(fkeys[sc - 0x3b]); return; }
-    if (sc == 0x57 || sc == 0x58) { key_seq(fkeys[10 + sc - 0x57]); return; }
-
-    bool shift = shift_l || shift_r;
-    char c = (shift ? kmap_shift : kmap)[sc];
-    if (!c) return;
-    if (caps && c >= 'a' && c <= 'z') c -= 32;
-    else if (caps && c >= 'A' && c <= 'Z' && shift) c += 32;
-    if (ctrl) {
-        if (c >= 'a' && c <= 'z') c -= 'a' - 1;
-        else if (c >= 'A' && c <= 'Z') c -= 'A' - 1;
-        else if (c == ' ' || c == '2' || c == '@') c = 0;
-        else if (c == '[' || c == '3') c = 27;
-        else if (c == '\\' || c == '4') c = 28;
-        else if (c == ']' || c == '5') c = 29;
-        else if (c == '6' || c == '^') c = 30;
-        else if (c == '/' || c == '-' || c == '_' || c == '7') c = 31;
-        else if (c == '8' || c == '?') c = 127;
-    }
-    if (alt) send("\033", 1);                   /* Alt = ESC prefix, like xterm */
-    send(&c, 1);
+    m_btns = btns;
+    fbcon_ring_push(&fb_ipc->mouse, EV_SYN, SYN_REPORT, 0);
+    microkit_notify(SERVER_CH);
 }
 
 static void kbd_irq(void)
 {
-    while (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1)       /* data available */
-        key(microkit_x86_ioport_read_8(IOPORT_DATA, 0x60));
+    uint8_t st;
+    while ((st = microkit_x86_ioport_read_8(IOPORT_CMD, 0x64)) & 1) {
+        uint8_t b = microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
+        if (st & 0x20) {
+            ps2_mouse_byte(b);
+        } else {
+            if (fb_ipc) {
+                fbcon_ring_push(&fb_ipc->kbd, EV_KEY, b & 0x7f, (b & 0x80) ? 0 : 1);
+                fbcon_ring_push(&fb_ipc->kbd, EV_SYN, SYN_REPORT, 0);
+                microkit_notify(SERVER_CH);
+            }
+            if (!fb_ipc || !fb_ipc->fb_owner) keymap_ps2_scancode(b, term_app_cursor());
+        }
+    }
     flush_rx();
 }
 
 static void kbd_init(void)
 {
-    while (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1)       /* drain */
+    while (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1)
         microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
-    /* Controller configuration: keyboard interrupt and translation to set 1 */
+    microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0xa8);        /* enable aux (mouse) */
     microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0x20);
-    for (int i = 0; i < 100000 && !(microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1); i++);
-    uint8_t cfg = microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
-    cfg |= 0x01 | 0x40;
+    i8042_wait_read();
+    uint8_t cfg = microkit_x86_ioport_read_8(IOPORT_DATA, 0x60) | 0x01 | 0x02 | 0x40;
+    cfg &= (uint8_t)~0x20;                                      /* enable mouse clock */
     microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0x60);
-    for (int i = 0; i < 100000 && (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 2); i++);
+    i8042_wait_write();
     microkit_x86_ioport_write_8(IOPORT_DATA, 0x60, cfg);
+    i8042_wait_write();
+    microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0xd4);        /* mouse: enable data reporting */
+    i8042_wait_write();
+    microkit_x86_ioport_write_8(IOPORT_DATA, 0x60, 0xf4);
+    i8042_wait_read();
+    microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
 }
+#endif
+
+#ifdef __aarch64__
+static void on_vinput_ev(int dev_idx, uint16_t type, uint16_t code, int32_t value)
+{
+    if (fb_ipc) {
+        fbcon_ring_push(dev_idx == 0 ? &fb_ipc->kbd : &fb_ipc->mouse, type, code, value);
+        if (type == EV_SYN) microkit_notify(SERVER_CH);
+    }
+    if (dev_idx == 0 && type == EV_KEY && value != 0 && (!fb_ipc || !fb_ipc->fb_owner))
+        keymap_evdev_key(code, value, term_app_cursor());
+    else if (dev_idx == 0 && type == EV_KEY && value == 0 && (!fb_ipc || !fb_ipc->fb_owner))
+        keymap_evdev_key(code, 0, term_app_cursor());
+}
+#endif
 
 /* ---------------- Microkit ---------------- */
 
@@ -255,12 +259,28 @@ void init(void)
     serial_queue_init(&rx_q, config.rx.queue.vaddr, config.rx.data.size, config.rx.data.vaddr);
     serial_queue_init(&tx_q, config.tx.queue.vaddr, config.tx.data.size, config.tx.data.vaddr);
     display_init();
+    if (fb_ipc_vaddr) {
+        fb_ipc = (struct fbcon_ipc *)fb_ipc_vaddr;
+        fb_ipc->magic = FBCON_MAGIC;
+        fb_ipc->fb_w = FB_W;
+        fb_ipc->fb_h = FB_H;
+        fb_ipc->fb_stride = FB_STRIDE;
+        fb_ipc->fb_bpp = 32;
+    }
+    keymap_set_callbacks(send, on_vt_switch);
     term_init(FB_W / (FONT_W * FONT_SCALE), FB_H / (FONT_H * FONT_SCALE));
-    static const char hello[] = "GNU/seL4: console ready. Starting the file system, posix_server, "
-                                "the network stack and the Linux VM...\r\n";
+    static const char hello[] = "GNU/seL4: console ready (Latam keymap; Ctrl+Alt+Space toggles US).\r\n";
     term_input((const uint8_t *)hello, sizeof hello - 1);
     term_render();
+#ifdef __x86_64__
     kbd_init();
+#endif
+#ifdef __aarch64__
+    if (input_mmio) {
+        vinput_init(0, input_mmio + 0x400, input_dma, INPUT_DMA_PADDR);
+        vinput_init(1, input_mmio + 0x600, input_dma + 4096, INPUT_DMA_PADDR + 4096);
+    }
+#endif
 }
 
 void notified(microkit_channel ch)
@@ -268,9 +288,23 @@ void notified(microkit_channel ch)
     if (ch == config.tx.id) {
         tx_drain();
     } else if (ch == KBD_IRQ_CH) {
+#ifdef __x86_64__
         kbd_irq();
+#else
+        vinput_irq(0, on_vinput_ev);
+        flush_rx();
+#endif
         microkit_irq_ack(KBD_IRQ_CH);
+    } else if (ch == MOUSE_IRQ_CH) {
+#ifdef __x86_64__
+        kbd_irq();
+#else
+        vinput_irq(1, on_vinput_ev);
+#endif
+        microkit_irq_ack(MOUSE_IRQ_CH);
     } else if (ch == config.rx.id) {
         flush_rx();
+    } else if (ch == SERVER_CH) {
+        if (fb_ipc && !fb_ipc->fb_owner) term_render();
     }
 }

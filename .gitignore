@@ -8,6 +8,9 @@
 /projects/gnu-sel4/build-docker/
 /projects/gnu-sel4/build-*/
 /projects/gnu-sel4/vm/rootfs/out/
+/projects/gnu-sel4/vm/rootfs/out-arm64/
+/live*.log
+*.iso
 
 # Disk images (8+ GB; they hold data: back them up separately)
 *.img

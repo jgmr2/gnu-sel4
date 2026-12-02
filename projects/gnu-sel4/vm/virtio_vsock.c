@@ -301,3 +301,22 @@ bool virtio_pci_vsock_init(struct virtio_vsock_device *vs, uint16_t pci_bus, uin
     dev->transport.pci.device_class = PCI_CLASS_COMMUNICATION_OTHER;
     return virtio_pci_register_device(dev, pci_bus, pci_dev, irq_routing_info);
 }
+
+bool virtio_mmio_vsock_init(struct virtio_vsock_device *vs, uintptr_t region_base, uintptr_t region_size,
+                            irq_routing_info_t irq_routing_info, serial_queue_handle_t *to_vm,
+                            serial_queue_handle_t *from_vm, int ch)
+{
+    struct virtio_device *dev = &vs->virtio_device;
+    dev->transport_type = VIRTIO_TRANSPORT_MMIO;
+    dev->funs = &functions;
+    dev->vqs = vs->vqs;
+    dev->num_vqs = VSOCK_NUM_VIRTQ;
+    dev->irq_routing_info = irq_routing_info;
+    dev->device_data = vs;
+    regs_init(dev);
+    vs->config.guest_cid = VSOCK_GUEST_CID;
+    vs->to_vm = to_vm;
+    vs->from_vm = from_vm;
+    vs->ch = ch;
+    return virtio_mmio_register_device(dev, region_base, region_size, irq_routing_info);
+}

@@ -9,3 +9,5 @@ Defaults secure_path="/bin:/sbin:/usr/bin"
 root   ALL=(ALL:ALL) ALL
 # Members of wheel may run anything as anyone, after typing their own password
 %wheel ALL=(ALL:ALL) ALL
+# Hot-reload de anillo 3 sin contraseña para user
+user ALL=(ALL) NOPASSWD: /bin/mv, /bin/chmod, /bin/pkill

@@ -30,11 +30,18 @@ if [ -f /etc/test.script ]; then
 fi
 say "== TESTS: BEGIN =="
 if [ -n "$LIVE" ]; then
-    say "GNU/seL4 live build $(cat /etc/live-build 2>/dev/null || echo '?')"
-    # Everything below waits on timers: if this line stays, timer interrupts are not arriving
-    printf '%s' "Checking the timer (sleep 1 s; if this line stays here, timer interrupts do not arrive)... "
-    t0=$(date +%s%N); sleep 1; t1=$(date +%s%N)
-    say "timer ok: sleep 1 took $(( (t1 - t0) / 1000000 )) ms"
+    say "GNU/seL4 live build $(cat /etc/live-build 2>/dev/null || echo '?') ($(uname -m))"
+    say "hw: $(free -m | awk 'NR==2{print "mem="$2"MB used="$3"MB"}') fb=$(ls /dev/fb0 2>/dev/null || echo none) wayland=$(ls /bin/compositor 2>/dev/null || echo none)"
+    # Guarded with timeout 5 so a PC10/HPET stall prints diagnostics + QR instead of hanging
+    printf '%s' "Checking the timer (sleep 1 s, max 5 s)... "
+    t0=$(date +%s%N)
+    if timeout 5 sleep 1; then
+        t1=$(date +%s%N)
+        say "timer ok: sleep 1 took $(( (t1 - t0) / 1000000 )) ms"
+    else
+        say "TIMER_STALL: sleep 1 timed out after 5 s (likely PC10/HPET or ticker)"
+        tail -n 12 /proc/log 2>/dev/null | while IFS= read -r l; do say "  log: $l"; done
+    fi
     say "(each test shows 'running...' while it runs; a hung one fails after 60 s)"
 fi
 mode=" $(cat /etc/test) "
