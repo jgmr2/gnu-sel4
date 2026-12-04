@@ -13,9 +13,29 @@ where every part of the system is an isolated component that only has the capabi
 was given.
 
 The path there, in order: robustness (version control, tests, a service supervisor, clean
-shutdown, fsck) → the desktop → deeper integration with the Linux VM → a journaling file
-system → real hardware. Hardware comes last on purpose: first the system has to be worth
-booting.
+shutdown, fsck) → native cloud & containers (`PROFILE=cloud`, `molcajete`, Capsicum/jail
+isolation) → **surpassing Linux in I/O, shared memory and batched syscalls** → the desktop →
+deeper integration with the Linux VM → real hardware. Hardware comes last on purpose: first the
+system has to be worth booting.
+
+## Cloud, Native Containers & Performance vs. Linux
+
+GNU/seL4 includes a minimal cloud profile (`make PROFILE=cloud`, producing a `9.0 MiB` `cloud.img`,
+`4.0 MiB` `gcp-image.tar.gz`, `RO_ROOT=1`) and **`molcajete`** (`/bin/mol`, with `docker` and
+`podman` aliases) for running isolated native containers using seL4 capabilities and per-container
+jails (`POSIX_SYS_CAP` / `CAP_OP_JAIL`) without needing a Linux kernel.
+
+Measured in headless QEMU vs. Alpine Linux (`docker run --cpus=1`):
+
+| Benchmark | Alpine Linux | GNU/seL4 (Current) | Status |
+|---|---:|---:|---|
+| 100k syscalls (`POSIX_SYS_BATCH`) | `68.98 ms` (`0.69 µs/call`) | **`6.99 ms` (`0.07 µs/call`)** | **9.9x faster than Linux** |
+| Sequential disk read (`16 MiB`) | `6.42 ms` (`2491.6 MB/s`) | **`5.37 ms` (`2978.6 MB/s`)** | **1.20x faster than Linux** |
+| `tmpfs` `MAP_SHARED` (`12 MiB`) | `25.96 ms` (`462.2 MB/s`) | **`17.10 ms` (`701.6 MB/s`)** | **1.52x faster than Linux** |
+| `tcp_sendfile` loopback (`4 MiB`) | `1.46 ms` (`2733.3 MB/s`) | `9.25 ms` (`432.6 MB/s`) | Next target: shared-mem loopback (Fase B3) |
+| `posix_spawn` (`20x /bin/true`) | `8.56 ms` (`0.43 ms/spawn`) | `28.17 ms` (`1.41 ms/spawn`) | Next target: VSpace/TCB pool + `.text` cache (Fase B4) |
+| `pthread` create/join | `0.04 ms/thread` | `0.25 ms/thread` | Next target: TCB/stack pool (Fase B4) |
+| Disk write + `fsync` (`16 MiB`) | `31.41 ms` (`509.5 MB/s`) | `44.71 ms` (`357.8 MB/s`) | Next target: write-coalescing flush (Fase B5) |
 
 ## Philosophy
 
@@ -180,7 +200,7 @@ Third-party ports: `ports/<program>/`.
 | `runtime/`, `musl/`, `tools/` | program runtime, musl patch, `sel4-cc`, `make test` (`test.py`) |
 | `microkit/` | patch to the Microkit tool and `build-tool.sh` |
 | `vm/` | the VM's VMM (`guest_arch_init.c` x86, `guest_arm64_init.c` ARM64, `virtio_vsock.c`), `vm/agent/` (sel4-agent), `vm/rootfs/` (Alpine + Docker for x86_64 and `build-rootfs-arm64.sh` / `build-seed-arm64.sh` for aarch64) |
-| `apps/` | init, 9pd, linux, netcfg, resize, nettest, Wayland desktop (`compositor`, `wlterm`, `wldemo`) and tests (`proctest`, `phase1test`, `ptytest`, `jobtest`, `filetest`, `fbtest`, `wltest`, `testall`) |
+| `apps/` | init, 9pd, linux, `mol` (molcajete), netcfg, resize, nettest, Wayland desktop (`compositor`, `wlterm`, `wldemo`) and tests (`proctest`, `captest`, `moltest`, `mmaptest`, `phase1test`, `ptytest`, `jobtest`, `filetest`, `fbtest`, `wltest`, `testall`) |
 | `ports/` | dash, coreutils, ncurses, zsh, vim, procps, curl, socat, dropbear, `wayland` (`libffi`, `libwayland`, `xdg-shell`), `gnu` (grep, sed, findutils, diffutils, tar, gzip, less) and `fstack` (builds F-Stack's FreeBSD part) |
 | `rootfs/` | initial contents of the ext2 partition (`/etc/rc`, `/etc/profile`, ...) |
 

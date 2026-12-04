@@ -66,6 +66,25 @@ Phase 2 — OCI containers without a Linux kernel:
 Phase 3 — the web (only after phase 2 works): wasmkit resumes (fork with asyncify, poll), then a
 WASI layer so OCI images of wasm modules run in the browser.
 
+## Cloud & Performance Roadmap (Goal: Close Gaps & Surpass Linux)
+
+Baseline comparison (`make test` / QEMU vs. Alpine Linux `docker run --cpus=1`, 2026-12):
+- **Completed (Cloud, Isolation, Performance B1–B2):**
+  - [x] **Cloud profile (`PROFILE=cloud`)**: `cloud.img` (`9.0 MiB`), `gcp-image.tar.gz` (`4.0 MiB`), `loader.img.gz` (`1.1 MiB`), `RO_ROOT=1`
+  - [x] **Nivel 1 — `BLK_REQ_FLUSH`** in `fs_ext2.c` for ordered metadata/data persistence
+  - [x] **Nivel 2 — Zero-copy `posix_spawn` (`POSIX_SYS_VFORK = 1002`)**
+  - [x] **Nivel 3 — Native Capsicum / `unveil` / `reserve` / jails (`POSIX_SYS_CAP = 1003`, `server/cap.c`, `include/sel4posix/cap.h`)**
+  - [x] **Nivel 4 — Zero-user-copy `sendfile` (`__NR_sendfile` from `fs_cache`/`tmpfs` to `net_buf`)**
+  - [x] **Molcajete M1–M2 (`apps/mol/mol.c`, `docker`/`podman` aliases, `/bin/man`)**: `init`, `run`, `ps`, `exec`, `stop`, `rm`, `images`, `CAP_OP_JAIL`
+  - [x] **Fase B1 — Shared `MAP_SHARED` on `tmpfs` (`/ram`)**: `mem_map_kframe` + `tmpfs_mmap` → **`17.10 ms` (`701.6 MB/s`)**, **1.52x faster than Alpine Linux** (`25.96 ms`)
+  - [x] **Fase B2 — Syscall Batching Ring (`POSIX_SYS_BATCH = 1004`, `include/sel4posix/batch.h`)**: up to 128 calls in `8 KiB` shared buffer → **`6.99 ms` (`0.07 µs/call`)** for 100k syscalls (**9.9x faster than Alpine Linux** `68.98 ms`, **95x faster** than 1x1 IPC); **47/47 tests passing**
+- **Pending (Closing Remaining Gaps vs. Linux):**
+  - [ ] **Fase B3 — Loopback TCP Shared-Memory Fast-Path** (S–M): bypass lwIP/sDDF rings for `127.0.0.1` sockets via a direct shared ring in `posix_server` (`9.25 ms` / `432 MB/s` → target `< 1.5 ms` / `> 2.7 GB/s`, matching/surpassing Linux)
+  - [ ] **Fase B4 — Kernel Object Pools & Shared `.text` Cache** (M): recycle TCB/stack/VSpace/slot objects across `pthread_create`/`join` (`0.25 ms` → `< 0.08 ms`) and `posix_spawn` (`1.41 ms` → `< 0.7 ms`), plus read-only `.text` frame sharing for repeated binaries
+  - [ ] **Fase B5 — Write-Coalescing & Large-Block Disk Flush** (S–M): coalesce contiguous dirty blocks in `fs_ext2` and reduce `client_buf` → `fs_cache` copies (`44.71 ms` → `< 30 ms`, surpassing Linux `31.41 ms`)
+  - [ ] **Fase B6 — Read-Only `vDSO` Shared Page** (S): map a read-only shared page into every process (`pid`, `uid`, `gid`, monotonic/realtime clock, `uname`) so read-only queries execute in `~0.02 µs` with zero IPC and zero kernel entry
+  - [ ] **Molcajete M3+ — Full Daemonless OCI Engine** (M–L): OCI registry pull/unpack over HTTPS, overlay rootfs, `mol logs`/`inspect`/`stats`, per-container MCS/RAM limits and virtual networking
+
 Logs (the standard, for everything new): JSON Lines, one object per line, UTF-8:
 `{"t":<ns since boot>,"c":"<component>","l":"debug|info|warn|error","ev":"<event>",...fields}`.
 Every loop that waits and every failure path logs (what it waited for, how long, the values
