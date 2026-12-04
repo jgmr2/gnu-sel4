@@ -194,7 +194,9 @@ static void frame_put(uint32_t x)
 
 static struct slot {
     bool made;
+    bool bound_to_leader;               /* true if tcb currently uses a leader's vspace/ipcbuf */
     int leader_slot;                    /* -1 = process leader; >= 0 = thread sharing leader's vspace */
+    int cached_leader;                  /* -1 = none; >= 0 = last leader whose vspace/ipcbuf is still set */
     seL4_CPtr tcb, vspace, cnode, ntfn, fault_ep;
     uint32_t *dir[1024];                /* vaddr >> 22 -> leaf; leaf[(vaddr >> 12) & 1023] = frame */
     uint32_t npages;                    /* the process's pages (excluding the shared and IPC buffers) */
@@ -392,7 +394,7 @@ static void shared_unmap(uint32_t entry)
     seL4_CNode_Delete(CN(c));
     if (nfree_pairs < sizeof free_pairs / sizeof *free_pairs) free_pairs[nfree_pairs++] = pair;
     uint32_t meta = pair_meta[pair >> 1];
-    if (meta != 0x80000000U) {
+    if (!(meta & 0x80000000U)) {
         int id = meta >> 20;
         shms[id].maps--;
         shm_maybe_free(id);
@@ -401,6 +403,7 @@ static void shared_unmap(uint32_t entry)
 
 bool mem_map_kframe(int s, uintptr_t v, uint32_t frame, bool write)
 {
+    if (slots[s].leader_slot >= 0) s = slots[s].leader_slot;
     struct slot *sl = &slots[s];
     uint32_t *l = leaf(sl, v, true);
     if (!frame || !l) return false;
@@ -422,7 +425,7 @@ bool mem_map_kframe(int s, uintptr_t v, uint32_t frame, bool write)
         if (nfree_pairs < sizeof free_pairs / sizeof *free_pairs) free_pairs[nfree_pairs++] = CAP_IDX(c);
         return false;
     }
-    pair_meta[CAP_IDX(c) >> 1] = 0x80000000U;
+    pair_meta[CAP_IDX(c) >> 1] = 0x80000000U | frame;
     *e = SHARED | (write ? 0 : SHARED_RO) | CAP_IDX(c);
     return true;
 }
@@ -517,9 +520,13 @@ uint8_t *mem_page_ptr(int s, uintptr_t v)
     if (!e) return NULL;
     if (e & SHARED) {
         uint32_t meta = pair_meta[(e & ENTRY_IDX) >> 1];
-        uint32_t *src = shm_slot(&shms[meta >> 20], meta & 0xfffff, false);
-        if (!src || !*src) return NULL;
-        e = *src;
+        if (meta & 0x80000000U) {
+            e = meta & 0x7fffffffU;
+        } else {
+            uint32_t *src = shm_slot(&shms[meta >> 20], meta & 0xfffff, false);
+            if (!src || !*src) return NULL;
+            e = *src;
+        }
     }
     return dptr(e) + (v & 0xfff);
 }
@@ -619,11 +626,13 @@ void mem_free_all(int s)
     struct slot *sl = &slots[s];
     mem_free_range(s, 0, 1UL << 32);
     for (int d = 0; d < 1024; d++) {
-        if (!sl->dir[d] || d == (PROC_BUF_BASE >> 22)) continue;
+        if (!sl->dir[d] || (d >= (PROC_BUF_BASE >> 22) && d < (0x39000000UL >> 22))) continue;
         *(uint32_t **)sl->dir[d] = free_leaves;
         free_leaves = sl->dir[d];
         sl->dir[d] = NULL;
     }
+    for (int i = 0; i < PROC_SLOTS; i++)
+        if (slots[i].cached_leader == s) slots[i].cached_leader = -1;
     perf_add(&perf_free_all, 1, t0);
 }
 
@@ -636,10 +645,14 @@ bool mem_fork(int cs, int ps)
         for (int i = 0; i < 1024; i++) {
             if (!p->dir[d][i]) continue;
             uintptr_t v = (uintptr_t)d << 22 | (uintptr_t)i << 12;
-            if (keep(v)) continue;
+            if (v >= PROC_BUF_BASE && v < 0x39000000UL) continue;
             uint32_t e = p->dir[d][i];
             if (e & SHARED) {                            /* MAP_SHARED: the child sees the same pages */
                 uint32_t meta = pair_meta[(e & ENTRY_IDX) >> 1];
+                if (meta & 0x80000000U) {
+                    if (!mem_map_kframe(cs, v, meta & 0x7fffffffU, !(e & SHARED_RO))) return false;
+                    continue;
+                }
                 if (!shared_map(cs, v, meta >> 20, meta & 0xfffff, e & SHARED_RO)) return false;
                 continue;
             }
@@ -681,8 +694,10 @@ bool slot_make(int s)
 {
     struct slot *sl = &slots[s];
     if (sl->made) {
-        if (sl->leader_slot >= 0) {
+        if (sl->leader_slot >= 0 || sl->bound_to_leader) {
             sl->leader_slot = -1;
+            sl->cached_leader = -1;
+            sl->bound_to_leader = false;
             uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
             if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
                                   seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
@@ -692,6 +707,7 @@ bool slot_make(int s)
         return true;
     }
     sl->leader_slot = -1;
+    sl->cached_leader = -1;
     sl->tcb = make(seL4_TCBObject, 0);
     sl->vspace = make(ARCH_VSPACE_OBJECT, 0);
     sl->cnode = make(seL4_CapTableObject, PROC_CNODE_BITS);
@@ -718,8 +734,8 @@ bool slot_make(int s)
 
 bool slot_make_thread(int ts, int leader_slot)
 {
-    if (!slot_make(ts)) return false;
     struct slot *sl = &slots[ts];
+    if (!slot_make(ts)) return false;
     struct slot *ldr = &slots[leader_slot];
     uintptr_t buf = THREAD_BUF_BASE(ts), ipc = THREAD_IPCBUF(ts);
     if (!mem_ensure(leader_slot, buf, 0x10000) || !mem_ensure(leader_slot, ipc, 4096))
@@ -730,30 +746,16 @@ bool slot_make_thread(int ts, int leader_slot)
         seL4_TCB_SetIPCBuffer(sl->tcb, ipc, CAP_PTR(ipcbuf)))
         return false;
     sl->leader_slot = leader_slot;
+    sl->cached_leader = leader_slot;
+    sl->bound_to_leader = true;
     return true;
 }
 
 void mem_thread_free(int ts, int leader_slot)
 {
-    uintptr_t buf = THREAD_BUF_BASE(ts), ipc = THREAD_IPCBUF(ts);
-    struct slot *ldr = &slots[leader_slot];
-    for (uintptr_t v = buf; v < ipc + 4096; v += 4096) {
-        uint32_t *l = ldr->dir[v >> 22];
-        if (!l) continue;
-        uint32_t x = l[(v >> 12) & 1023];
-        if (!x) continue;
-        l[(v >> 12) & 1023] = 0;
-        arch_page_unmap(CAP_PTR(x) + 1);
-        map_frame(CAP_PTR(x) + 1, SELF_VSPACE, (uintptr_t)dptr(x), seL4_ReadWrite);
-        frame_put(x);
-        mem_pages_used--;
-    }
+    (void)leader_slot;
     struct slot *sl = &slots[ts];
     sl->leader_slot = -1;
-    uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
-    seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
-                      seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0);
-    seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf));
 }
 
 /* Process memory: total and free (unused or returned), in bytes */
