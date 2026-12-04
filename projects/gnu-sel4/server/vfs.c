@@ -41,6 +41,7 @@ int ofile_alloc(int type)
             ofiles[i].ino = 0;
             ofiles[i].off = 0;
             ofiles[i].flags = 0;
+            ofiles[i].loop = -1;
             ofiles[i].path[0] = 0;
             return i;
         }
@@ -76,7 +77,7 @@ void ofile_release(int of)
         pipe_maybe_free(pp);
     }
     if (f->type == OF_TTY || f->type == OF_PTM) tty_close(f->ino, f->type == OF_PTM);
-    if (f->type == OF_SOCKET) net_call(NET_OP_CLOSE, f->ino, 0, 0, 0);
+    if (f->type == OF_SOCKET) sock_close(f);
     if (f->type == OF_EVENTFD) evfds[f->ino].used = false;
     if (f->type == OF_TIMERFD) { tfds[f->ino].used = false; timer_rearm(); }
     if (f->type == OF_SIGNALFD) sfds[f->ino].used = false;
@@ -1457,10 +1458,29 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         size_t total = 0;
         while (total < want) {
             size_t chunk = want - total;
-            if (out_f->type == OF_SOCKET && chunk > NET_DATA_MAX) chunk = NET_DATA_MAX;
+            bool is_loop = out_f->type == OF_SOCKET && loop_is_conn(out_f->loop);
+            if (out_f->type == OF_SOCKET && !is_loop && chunk > NET_DATA_MAX) chunk = NET_DATA_MAX;
+            if (is_loop && chunk > 131072) chunk = 131072;
             if (chunk > POSIX_BUF_SIZE) chunk = POSIX_BUF_SIZE;
             long r = 0, w = 0;
-            if (out_f->type == OF_SOCKET && in_f->type == OF_FILE && fs_cache) {
+            if (is_loop && in_f->type == OF_FILE && fs_cache) {
+                r = fs_call(FS_OP_READ_REF, in_f->ino, (uint64_t)pos, chunk);
+                if (r <= 0) { if (r < 0 && total == 0) return r; break; }
+                uint32_t n = microkit_mr_get(1);
+                const struct fs_seg *sg = (const struct fs_seg *)fs_buf;
+                for (uint32_t i = 0; i < n; i++) {
+                    long sw = sg[i].at == FS_SEG_HOLE
+                        ? loop_send_zero(out_f, sg[i].len)
+                        : loop_send_ptr(out_f, (const void *)(fs_cache + sg[i].at), sg[i].len, 0);
+                    if (sw <= 0) { if (w == 0) w = sw; break; }
+                    w += sw;
+                    if ((size_t)sw < sg[i].len) break;
+                }
+            } else if (is_loop && in_f->type == OF_TMPFILE) {
+                r = tmpfs_read(in_f->ino, (uint64_t)pos, (void *)client_buf, chunk);
+                if (r <= 0) { if (r < 0 && total == 0) return r; break; }
+                w = loop_send_ptr(out_f, (const void *)client_buf, (size_t)r, 0);
+            } else if (out_f->type == OF_SOCKET && in_f->type == OF_FILE && fs_cache) {
                 r = fs_call(FS_OP_READ_REF, in_f->ino, (uint64_t)pos, chunk);
                 if (r <= 0) { if (r < 0 && total == 0) return r; break; }
                 uint32_t n = microkit_mr_get(1), off_b = 0;

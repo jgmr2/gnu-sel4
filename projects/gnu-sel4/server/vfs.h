@@ -101,6 +101,7 @@ struct ofile {
     uint32_t ino;               /* file/directory; pipe index; netstack socket */
     uint64_t off;               /* (socket: 1 = blocking connect() in progress) */
     uint32_t flags;
+    int16_t loop;               /* loopback fast-path socket index (-1 = none) */
     char path[FS_PATH_MAX];     /* absolute path (for fchdir and the *at calls) */
 };
 
@@ -261,3 +262,20 @@ long tmpfs_chown_ino(uint32_t ino, uint32_t uid, uint32_t gid);
 long tmpfs_chown(const char *abs, bool follow, uint32_t uid, uint32_t gid);
 long tmpfs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size);
 long tmpfs_mmap(uint32_t ino, int slot, uintptr_t vaddr, size_t len, uint64_t off, bool write);
+
+/* vfs_loop.c: in-server TCP loopback fast-path */
+bool loop_is_conn(int id);
+bool loop_is_listen(int id);
+void loop_on_bind(struct ofile *f, long alen);
+void loop_on_listen(struct ofile *f);
+long loop_connect(struct ofile *f, long alen);
+long loop_accept(struct ofile *f, long flags);
+long loop_send_ptr(struct ofile *f, const void *src, size_t len, long flags);
+long loop_send_zero(struct ofile *f, size_t len);
+long loop_recv(struct ofile *f, size_t len, long flags);
+short loop_poll(struct ofile *f, short events, bool wait);
+long loop_shutdown(struct ofile *f, long how);
+long loop_addr(struct ofile *f, bool peer);
+long loop_getsockopt(struct ofile *f, long level, long opt, long len);
+void loop_close(struct ofile *f);
+void sock_close(struct ofile *f);

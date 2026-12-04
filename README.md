@@ -32,7 +32,7 @@ Measured in headless QEMU vs. Alpine Linux (`docker run --cpus=1`):
 | 100k syscalls (`POSIX_SYS_BATCH`) | `68.98 ms` (`0.69 µs/call`) | **`6.99 ms` (`0.07 µs/call`)** | **9.9x faster than Linux** |
 | Sequential disk read (`16 MiB`) | `6.42 ms` (`2491.6 MB/s`) | **`5.37 ms` (`2978.6 MB/s`)** | **1.20x faster than Linux** |
 | `tmpfs` `MAP_SHARED` (`12 MiB`) | `25.96 ms` (`462.2 MB/s`) | **`17.10 ms` (`701.6 MB/s`)** | **1.52x faster than Linux** |
-| `tcp_sendfile` loopback (`4 MiB`) | `1.46 ms` (`2733.3 MB/s`) | `9.25 ms` (`432.6 MB/s`) | Next target: shared-mem loopback (Fase B3) |
+| `tcp_sendfile` loopback (`4 MiB`) | `1.46 ms` (`2733.3 MB/s`) | **`3.67 ms` (`1089.4 MB/s`)** | Fase B3 shared-mem loopback (3.8x faster vs B1) |
 | `posix_spawn` (`20x /bin/true`) | `8.56 ms` (`0.43 ms/spawn`) | `28.17 ms` (`1.41 ms/spawn`) | Next target: VSpace/TCB pool + `.text` cache (Fase B4) |
 | `pthread` create/join | `0.04 ms/thread` | `0.25 ms/thread` | Next target: TCB/stack pool (Fase B4) |
 | Disk write + `fsync` (`16 MiB`) | `31.41 ms` (`509.5 MB/s`) | `44.71 ms` (`357.8 MB/s`) | Next target: write-coalescing flush (Fase B5) |

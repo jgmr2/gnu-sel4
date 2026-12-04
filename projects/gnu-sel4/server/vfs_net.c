@@ -116,6 +116,7 @@ long sock_socket(long domain, long type, long proto)
         return s;
     }
     ofiles[of].ino = s;
+    ofiles[of].loop = (type & 0xf) == 1 ? -1 : -2;      /* -2 = non-stream (no TCP loopback) */
     ofiles[of].flags = 2 | (type & SOCK_NONBLOCK ? O_NONBLOCK : 0);       /* O_RDWR */
     int fd = fd_alloc(of, 0, type & SOCK_CLOEXEC);
     if (fd < 0) ofile_release(of);
@@ -132,6 +133,11 @@ long sock_addr_call(long op, struct ofile *f, long alen)
 
 long sock_connect(struct ofile *f, long alen)
 {
+    if (loop_is_conn(f->loop)) return -106;           /* EISCONN */
+    if (!f->off) {
+        long lr = loop_connect(f, alen);
+        if (lr <= 0) return lr;
+    }
     if (f->off) {                                     /* blocking connect() already in progress */
         long p = net_call(NET_OP_POLL, f->ino, POLLOUT_, 0, 0);
         if (p >= 0 && !(p & (POLLOUT_ | POLLERR_ | POLLHUP_))) {
@@ -154,12 +160,18 @@ long sock_connect(struct ofile *f, long alen)
 
 long sock_accept(struct ofile *f, long flags)
 {
+    if (loop_is_listen(f->loop)) {
+        long lfd = loop_accept(f, flags);
+        if (lfd != -EAGAIN) return lfd;
+    }
     int of = ofile_alloc(OF_SOCKET);
     if (of < 0) return -ENFILE;
     long s = net_call(NET_OP_ACCEPT, f->ino, 0, 0, 0);
     if (s < 0) {
         ofiles[of].refs = 0;
         ofiles[of].type = OF_FREE;
+        if (s == -EAGAIN && !(f->flags & O_NONBLOCK) && loop_is_listen(f->loop))
+            loop_poll(f, POLLIN, true);
         return sock_wait(f, s, 0);
     }
     sock_addr_out();
@@ -173,6 +185,7 @@ long sock_accept(struct ofile *f, long flags)
 /* send/sendto/write: data at the start of the buffer, address (alen > 0) at NET_ADDR_OFF */
 long sock_send(struct ofile *f, size_t len, long flags, long alen)
 {
+    if (loop_is_conn(f->loop)) return loop_send_ptr(f, (const void *)client_buf, len, flags);
     if (len > NET_DATA_MAX) len = NET_DATA_MAX;
     memcpy((void *)net_buf, (void *)client_buf, len);
     if (alen > 0) memcpy((void *)(net_buf + NET_ADDR_OFF), (void *)(client_buf + NET_ADDR_OFF), alen);
@@ -192,6 +205,7 @@ long sock_send_netbuf(struct ofile *f, size_t len)
 /* recv/recvfrom/read: data at the start of the buffer; source address at NET_ADDR_OFF (MR1) */
 long sock_recv(struct ofile *f, size_t len, long flags)
 {
+    if (loop_is_conn(f->loop)) return loop_recv(f, len, flags);
     if (len > NET_DATA_MAX) len = NET_DATA_MAX;
     long r = net_call(NET_OP_RECV, f->ino, len, flags, 0);
     microkit_mr_set(2, 0);                              /* no descriptors (AF_UNIX only) */
@@ -203,20 +217,50 @@ long sock_recv(struct ofile *f, size_t len, long flags)
 
 short sock_poll(struct ofile *f, short events, bool wait)
 {
+    if (loop_is_conn(f->loop)) return loop_poll(f, events, wait);
+    short lr = loop_is_listen(f->loop) ? loop_poll(f, events, false) : 0;
     long p = net_call(NET_OP_POLL, f->ino, events, 0, 0);
-    short r = p < 0 ? POLLERR : p;
-    if (!(r & (events | POLLERR | POLLHUP)) && wait) net_waiters |= WAIT_BIT(cur);
+    short r = (p < 0 ? POLLERR : (short)p) | lr;
+    if (!(r & (events | POLLERR | POLLHUP)) && wait) {
+        net_waiters |= WAIT_BIT(cur);
+        if (loop_is_listen(f->loop)) loop_poll(f, events, true);
+    }
     return r;
+}
+
+void sock_close(struct ofile *f)
+{
+    loop_close(f);
+    if (f->ino != (uint32_t)-1) net_call(NET_OP_CLOSE, f->ino, 0, 0, 0);
 }
 
 /* The socket calls on a network socket (vfs.c has checked the descriptor) */
 long sock_syscall(long nr, struct ofile *f, long a2, long a3, long a4, long a5, long a6)
 {
     (void)a6;
+    if (loop_is_conn(f->loop)) {
+        switch (nr) {
+        case __NR_sendto:      return loop_send_ptr(f, (const void *)client_buf, a3, a4);
+        case __NR_recvfrom:    return loop_recv(f, a3, a4);
+        case __NR_shutdown:    return loop_shutdown(f, a2);
+        case __NR_setsockopt:  return 0;
+        case __NR_getsockopt:  return loop_getsockopt(f, a2, a3, a4);
+        case __NR_getsockname: return loop_addr(f, false);
+        case __NR_getpeername: return loop_addr(f, true);
+        }
+    }
     switch (nr) {
-    case __NR_bind:        return sock_addr_call(NET_OP_BIND, f, a3);
+    case __NR_bind: {
+        long r = sock_addr_call(NET_OP_BIND, f, a3);
+        if (r == 0) loop_on_bind(f, a3);
+        return r;
+    }
     case __NR_connect:     return sock_connect(f, a3);
-    case __NR_listen:      return net_call(NET_OP_LISTEN, f->ino, a2, 0, 0);
+    case __NR_listen: {
+        long r = net_call(NET_OP_LISTEN, f->ino, a2, 0, 0);
+        if (r == 0) loop_on_listen(f);
+        return r;
+    }
     case __NR_accept:      return sock_accept(f, 0);
     case __NR_accept4:     return sock_accept(f, a4);
     case __NR_sendto:      return sock_send(f, a3, a4, a5 > NET_ADDR_MAX ? NET_ADDR_MAX : a5);

@@ -77,7 +77,7 @@ syscall_names.h: $(MUSL_SRC)/arch/x86_64/bits/syscall.h.in
 	  echo '};'; } > $@
 
 # --- POSIX server: dispatch + processes + terminal + VFS ---
-SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_unix clock mem procfs cred perf memcpy futex tmpfs cap
+SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_loop vfs_unix clock mem procfs cred perf memcpy futex tmpfs cap
 SERVER_DEPS := $(wildcard $(POSIX)/server/*.h) $(wildcard $(POSIX)/include/sel4posix/*.h) \
 	       syscall_nr.h syscall_names.h
 server_%.o: $(POSIX)/server/%.c $(SERVER_DEPS)
