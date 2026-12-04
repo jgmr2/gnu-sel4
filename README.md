@@ -35,7 +35,7 @@ Measured in headless QEMU vs. Alpine Linux (`docker run --cpus=1`):
 | `tcp_sendfile` loopback (`4 MiB`) | `1.46 ms` (`2733.3 MB/s`) | **`3.67 ms` (`1089.4 MB/s`)** | Fase B3 shared-mem loopback (3.8x faster vs B1) |
 | `posix_spawn` (`20x /bin/true`) | `8.56 ms` (`0.43 ms/spawn`) | **`20.99 ms` (`1.05 ms/spawn`)** | Fase B4b shared `.text` cache |
 | `pthread` create/join | `0.04 ms/thread` | **`0.07 ms/thread` (seq)** | Fase B4a thread buffer cache (3.5x faster) |
-| Disk write + `fsync` (`16 MiB`) | `31.41 ms` (`509.5 MB/s`) | `44.71 ms` (`357.8 MB/s`) | Next target: write-coalescing flush (Fase B5) |
+| Disk write + `fsync` (`16 MiB`) | `31.41 ms` (`509.5 MB/s`) | `39.47 ms` (`405.3 MB/s`) | Fase B5 (`DIRTY_MAX` 7 MiB + `FS_OP_WRITE_REF`) |
 
 ## Philosophy
 

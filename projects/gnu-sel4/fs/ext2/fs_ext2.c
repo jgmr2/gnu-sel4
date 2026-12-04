@@ -942,7 +942,7 @@ static int64_t bitmap_count_free(uint64_t bitmap_blk, uint32_t nbits)
  * first) */
 static bool op_freed;                  /* this operation freed something: flush it now */
 /* Dirty blocks before a flush; they must fit the background area with one more operation's */
-#define DIRTY_MAX (WSTAGE_BLOCKS && nslots / 4 > WSTAGE_BLOCKS - 512 ? WSTAGE_BLOCKS - 512 : nslots / 4)
+#define DIRTY_MAX (WSTAGE_BLOCKS ? (WSTAGE_BLOCKS - 256 < nslots / 2 ? WSTAGE_BLOCKS - 256 : nslots / 2) : nslots / 4)
 
 static int bitmap_free(uint64_t bitmap_blk, uint32_t bit)
 {

@@ -81,8 +81,8 @@ Baseline comparison (`make test` / QEMU vs. Alpine Linux `docker run --cpus=1`, 
   - [x] **Fase B3 — Loopback TCP Shared-Memory Fast-Path (`server/vfs_loop.c`)**: in-server `128 KiB` ring buffer for `127.x.x.x` `SOCK_STREAM` bypassing lwIP/sDDF → `tcp_sendfile_4m` **`3.67 ms` (`1089.4 MB/s`)** (up from `13.91 ms` / `287.5 MB/s` in B1, **47/47 tests passing**)
   - [x] **Fase B4a — Thread Slot & Buffer Cache (`server/mem.c`)**: retain per-thread `THREAD_BUF_BASE` + `THREAD_IPCBUF` mappings across `pthread_create`/`join` → `pthread_50_seq` **`3.26 ms` (`0.07 ms/thread`)** (3.5x faster vs `0.25 ms/thread`, **47/47 tests passing**)
   - [x] **Fase B4b — Shared `.text` Cache (`server/text_cache.c`)**: read-only `.text` frame sharing + entry pre-mapping for repeated binaries → `spawn_20x` **`20.99 ms` (`1.05 ms/spawn`)** (down from `28.17 ms` / `1.41 ms/spawn`, **47/47 tests passing**)
+  - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`, **1.26x** vs Alpine Linux `31.41 ms`, **47/47 tests passing**)
 - **Pending (Closing Remaining Gaps vs. Linux):**
-  - [ ] **Fase B5 — Write-Coalescing & Large-Block Disk Flush** (S–M): coalesce contiguous dirty blocks in `fs_ext2` and reduce `client_buf` → `fs_cache` copies (`44.71 ms` → `< 30 ms`, surpassing Linux `31.41 ms`)
   - [ ] **Fase B6 — Read-Only `vDSO` Shared Page** (S): map a read-only shared page into every process (`pid`, `uid`, `gid`, monotonic/realtime clock, `uname`) so read-only queries execute in `~0.02 µs` with zero IPC and zero kernel entry
   - [ ] **Molcajete M3+ — Full Daemonless OCI Engine** (M–L): OCI registry pull/unpack over HTTPS, overlay rootfs, `mol logs`/`inspect`/`stats`, per-container MCS/RAM limits and virtual networking
 
