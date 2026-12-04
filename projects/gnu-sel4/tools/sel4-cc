@@ -20,7 +20,7 @@ CC="clang --target=$ARCH-linux-musl"
 CCACHE=
 [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1 && CCACHE=ccache
 # The compiler's own headers too (arm_neon.h, intrinsics), which -nostdinc leaves out
-FLAGS="-nostdinc -isystem $SYSROOT/include -isystem $($CC -print-resource-dir)/include -fno-pic -fno-stack-protector"
+FLAGS="-nostdinc -isystem $SYSROOT/include -isystem $($CC -print-resource-dir)/include -fno-pic -fno-stack-protector -ffunction-sections -fdata-sections"
 [ "$ARCH" = aarch64 ] && FLAGS="$FLAGS -mstrict-align"
 if [ "$ARCH" = wasm32 ]; then
     CC="clang --target=wasm32"
@@ -46,7 +46,7 @@ elif [ "$link" = 1 ]; then
     # aarch64: Debian's compiler-rt is the host's only; the cross libgcc instead (Dockerfile)
     [ "$ARCH" = aarch64 ] && RT=$(ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a 2>/dev/null | tail -1)
     exec $CC $FLAGS -static -nostdlib -fuse-ld=lld \
-        -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 -L"$SYSROOT/lib" \
+        -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 -Wl,--gc-sections -L"$SYSROOT/lib" \
         "$SYSROOT/lib/crt0.o" "$@" "$SYSROOT/lib/libsel4posix.a" "$SYSROOT/lib/libc.a" "$RT"
 else
     exec $CCACHE $CC $FLAGS "$@"

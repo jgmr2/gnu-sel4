@@ -1,6 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: BSD-2-Clause
-killall dockerd containerd 2>/dev/null
-sleep 3
-sync
-mount -o remount,ro / 2>/dev/null

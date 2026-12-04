@@ -75,13 +75,12 @@ void ofile_release(int of)
         pp->rwait = pp->wwait = pp->owait = 0;
         pipe_maybe_free(pp);
     }
-    if (f->type == OF_LINUX) bridge_close(f->ino);
     if (f->type == OF_TTY || f->type == OF_PTM) tty_close(f->ino, f->type == OF_PTM);
     if (f->type == OF_SOCKET) net_call(NET_OP_CLOSE, f->ino, 0, 0, 0);
     if (f->type == OF_EVENTFD) evfds[f->ino].used = false;
     if (f->type == OF_TIMERFD) { tfds[f->ino].used = false; timer_rearm(); }
     if (f->type == OF_SIGNALFD) sfds[f->ino].used = false;
-    if (f->type == OF_FB) fbdev_close(f);
+    if (f->type == OF_TMPFILE || f->type == OF_TMPDIR) tmpfs_close(f->ino);
     int type = f->type;
     f->type = OF_FREE;
     if (type == OF_USOCK) usock_free(f->ino);           /* it may release descriptors in transit */
@@ -325,7 +324,7 @@ long normalize(long dirfd, const char *path, char *out)
         } else {
             struct ofile *f = fd_get(dirfd);
             if (!f) return -EBADF;
-            if (f->type != OF_DIR && f->type != OF_PROCDIR) return -ENOTDIR;
+            if (f->type != OF_DIR && f->type != OF_PROCDIR && f->type != OF_TMPDIR) return -ENOTDIR;
             base = f->path;
         }
     }
@@ -373,13 +372,8 @@ static int dev_type(const char *abs)
     if (!strcmp(abs, "/dev/null")) return OF_NULL;
     if (!strcmp(abs, "/dev/zero")) return OF_ZERO;
     if (!strcmp(abs, "/dev/root")) return OF_BLK;      /* the ext2 partition, raw */
-#ifndef NO_LINUX_VM                                    /* make LINUX_VM=no: no VM, no device */
-    if (!strcmp(abs, "/dev/linux")) return OF_LINUX;   /* session with the Linux VM */
-#endif
     if (!strcmp(abs, "/dev/kmsg")) return OF_KMSG;     /* messages to the serial port */
     if (!strcmp(abs, "/dev/urandom") || !strcmp(abs, "/dev/random")) return OF_RANDOM;
-    if (!strcmp(abs, "/dev/fb0")) return OF_FB;
-    if (!strcmp(abs, "/dev/input/event0") || !strcmp(abs, "/dev/input/event1")) return OF_INPUT;
     return OF_FREE;
 }
 
@@ -444,6 +438,12 @@ static long do_open(long dirfd, uint32_t flags, uint32_t mode)
             type = dev_type(abs);
         }
     }
+    if (type == OF_FREE && is_tmpfs(abs)) {
+        bool is_dir = false;
+        long r = tmpfs_open(abs, flags, mode, &ino, &is_dir);
+        if (r < 0) return r;
+        type = is_dir ? OF_TMPDIR : OF_TMPFILE;
+    }
     if (type == OF_FREE && is_proc(abs)) {
         int k = procfs_kind(abs);
         if (k == PROCFS_LINK) {                       /* /proc/self: open /proc/<pid> */
@@ -499,31 +499,21 @@ static long do_open(long dirfd, uint32_t flags, uint32_t mode)
             }
         }
     }
-    /* The Linux VM: root and the wheel group (commands run there as the caller, and the VM's root
-     * is squashed to nobody on /mnt/sel4, but the VM itself is shared) */
-    if (type == OF_LINUX && cur->euid != 0 && !cred_in_group(cur, WHEEL_GID)) return -EACCES;
     /* Writing to the system log (the serial port): root only, as in Linux */
     if (type == OF_KMSG && (flags & O_ACCMODE) != O_RDONLY && cur->euid != 0) return -EACCES;
     /* The raw disk: root only (0600) */
     if (type == OF_BLK && cur->euid != 0) return -EACCES;
-    if (type == OF_LINUX) {
-        long sid = bridge_open();
-        if (sid < 0) return sid;
-        ino = sid;
-    }
     if (type == OF_TTY || type == OF_PTM) {             /* the console, /dev/tty, a pty's side */
         bool master;
         long t = tty_open(abs, flags, &master);
         if (t < 0) return t;
         ino = t;
         type = master ? OF_PTM : OF_TTY;
-    } else if (type == OF_INPUT) {
-        ino = (abs[16] == '1') ? 1 : 0;                 /* event0 = kbd, event1 = mouse */
     }
     int of = ofile_alloc(type);
     if (of < 0) {
-        if (type == OF_LINUX) bridge_close(ino);
         if (type == OF_TTY || type == OF_PTM) tty_close(ino, type == OF_PTM);
+        if (type == OF_TMPFILE || type == OF_TMPDIR) tmpfs_close(ino);
         return -EMFILE;
     }
     ofiles[of].ino = ino;
@@ -544,7 +534,7 @@ static long file_read_direct(struct ofile *f, uintptr_t dst, size_t len, uint64_
     const struct fs_seg *sg = (const struct fs_seg *)fs_buf;
     for (uint32_t i = 0; i < n; i++) {
         const void *src = sg[i].at == FS_SEG_HOLE ? NULL : (const void *)(fs_cache + sg[i].at);
-        if (!mem_copy_user(cur->slot, dst, src, sg[i].len)) return -EFAULT;
+        if (!mem_copy_user(cur->mem_slot, dst, src, sg[i].len)) return -EFAULT;
         dst += sg[i].len;
     }
     reply_direct = true;
@@ -563,7 +553,6 @@ static long do_read(long fd, size_t len, bool positional, uint64_t pos, uintptr_
     case OF_DIR:    return -EISDIR;
     case OF_PIPE_R: return positional ? -ESPIPE : pipe_read(f, len);
     case OF_PIPE_W: return -EBADF;
-    case OF_LINUX:  return bridge_read(f->ino, (uint8_t *)client_buf, len > POSIX_BUF_SIZE ? POSIX_BUF_SIZE : len);
     case OF_SOCKET: return positional ? -ESPIPE : sock_recv(f, len, 0);
     case OF_USOCK:   return positional ? -ESPIPE : usock_recv(f, len, 0, 0);
     case OF_KMSG:    return 0;
@@ -598,10 +587,16 @@ static long do_read(long fd, size_t len, bool positional, uint64_t pos, uintptr_
     case OF_EVENTFD: return evfd_read(f, len);
     case OF_TIMERFD: return tfd_read(f, len);
     case OF_SIGNALFD: return sfd_read(f, len);
-    case OF_FB:       return fbdev_read(f, len, positional ? pos : f->off, !positional);
-    case OF_INPUT:    return positional ? -ESPIPE : evdev_read(f, cur, len);
     case OF_EPOLL:   return -EINVAL;
     case OF_PROCDIR: return -EISDIR;
+    case OF_TMPDIR:  return -EISDIR;
+    case OF_TMPFILE: {
+        if ((f->flags & O_ACCMODE) == O_WRONLY) return -EBADF;
+        if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
+        long r = tmpfs_read(f->ino, positional ? pos : f->off, (void *)client_buf, len);
+        if (r > 0 && !positional) f->off += r;
+        return r;
+    }
     case OF_PROCFILE: {
         if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
         long r = procfs_read(f->path, positional ? pos : f->off, (char *)client_buf, len);
@@ -639,8 +634,8 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
     bool fetch = src != 0;
     if (fetch && f->type != OF_FILE && f->type != OF_NULL && f->type != OF_ZERO && f->type != OF_RANDOM &&
         f->type != OF_DIR) {
-        if (!mem_buf_ensure(cur->slot, len)) return -ENOMEM;
-        if (!mem_copy_from_user(cur->slot, src, (void *)client_buf, len)) return -EFAULT;
+        if (!mem_buf_ensure(cur->mem_slot, cur->buf_vaddr, len)) return -ENOMEM;
+        if (!mem_copy_from_user(cur->mem_slot, src, (void *)client_buf, len)) return -EFAULT;
         fetch = false;
     }
     switch (f->type) {
@@ -653,7 +648,6 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
     case OF_PIPE_R:                                    /* a FIFO opened O_RDWR also writes */
         if ((f->flags & O_ACCMODE) != O_RDWR) return -EBADF;
         return positional ? -ESPIPE : pipe_write(f, len);
-    case OF_LINUX:  return bridge_write(f->ino, (const uint8_t *)client_buf, len);
     case OF_SOCKET: return positional ? -ESPIPE : sock_send(f, len, 0, 0);
     case OF_PROCDIR: case OF_PROCFILE: return -EBADF;
     case OF_USOCK:   return positional ? -ESPIPE : usock_send(f, len, 0, 0);
@@ -686,8 +680,15 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
         return r;
     }
     case OF_EVENTFD: return evfd_write(f, len);
-    case OF_FB:      return fbdev_write(f, len, positional ? pos : f->off, !positional);
-    case OF_TIMERFD: case OF_SIGNALFD: case OF_EPOLL: case OF_INPUT: return -EINVAL;
+    case OF_TMPDIR:  return -EISDIR;
+    case OF_TMPFILE: {
+        if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
+        uint64_t off = positional ? pos : ((f->flags & O_APPEND) ? tmpfs_size(f->ino) : f->off);
+        long r = tmpfs_write(f->ino, off, (const void *)client_buf, len);
+        if (r > 0 && !positional) f->off = off + r;
+        return r;
+    }
+    case OF_TIMERFD: case OF_SIGNALFD: case OF_EPOLL: return -EINVAL;
     }
     if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
@@ -698,19 +699,19 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
     }
     proc_image_release(f->ino);                   /* before fs_buf gets the data */
     if (fetch && fs_cache) {                      /* one copy: the program -> fs_ext2's cache */
-        if (!mem_copy_from_user(cur->slot, src, NULL, len)) return -EFAULT;   /* cannot fail below */
+        if (!mem_copy_from_user(cur->mem_slot, src, NULL, len)) return -EFAULT;   /* cannot fail below */
         long r = fs_call(FS_OP_WRITE_REF, f->ino, off, len);
         if (r <= 0) return r;
         uint32_t n = microkit_mr_get(1);
         const struct fs_seg *sg = (const struct fs_seg *)fs_buf;
         for (uint32_t i = 0, at = 0; i < n; at += sg[i].len, i++)
-            mem_copy_from_user(cur->slot, src + at, (void *)(fs_cache + sg[i].at), sg[i].len);
+            mem_copy_from_user(cur->mem_slot, src + at, (void *)(fs_cache + sg[i].at), sg[i].len);
         r = fs_call(FS_OP_WRITE_COMMIT, f->ino, off, r);
         if (r > 0 && !positional) f->off = off + r;
         return r;
     }
     if (!fetch) memcpy((void *)fs_buf, (void *)client_buf, len);
-    else if (!mem_copy_from_user(cur->slot, src, (void *)fs_buf, len)) return -EFAULT;
+    else if (!mem_copy_from_user(cur->mem_slot, src, (void *)fs_buf, len)) return -EFAULT;
     long r = fs_call(FS_OP_WRITE, f->ino, off, len);
     if (r > 0 && !positional) f->off = off + r;
     return r;
@@ -743,6 +744,16 @@ static long do_lseek(long fd, int64_t off, int whence)
         if (base < 0 || base + off < 0) return -EINVAL;
         return f->off = base + off;
     }
+    if (f->type == OF_TMPFILE) {
+        int64_t base = whence == 0 ? 0 : whence == 1 ? (int64_t)f->off : whence == 2 ? (int64_t)tmpfs_size(f->ino) : -1;
+        if (base < 0 || base + off < 0) return -EINVAL;
+        return f->off = base + off;
+    }
+    if (f->type == OF_TMPDIR) {
+        if (whence == 0 && off >= 0) return f->off = off;
+        if (whence == 1 && (int64_t)f->off + off >= 0) return f->off += off;
+        return -EINVAL;
+    }
     if (f->type != OF_FILE && f->type != OF_DIR) return -ESPIPE;
     int64_t base;
     switch (whence) {
@@ -774,6 +785,7 @@ static long do_fstat(long fd)
     struct ofile *f = fd_get(fd);
     if (!f) return -EBADF;
     if (f->type == OF_PROCDIR || f->type == OF_PROCFILE) return procfs_stat(f->path, (void *)client_buf);
+    if (f->type == OF_TMPDIR || f->type == OF_TMPFILE) { tmpfs_stat_ino(f->ino, (void *)client_buf); return 0; }
     if (f->type == OF_SHM) {
         memset((void *)client_buf, 0, K_STAT_SIZE);
         ((uint32_t *)client_buf)[6] = S_IFREG | 0600;
@@ -793,8 +805,8 @@ static long do_fstat(long fd)
         ((uint32_t *)client_buf)[6] = 0140777;                     /* S_IFSOCK */
         return 0;
     }
-    if (f->type == OF_TTY || f->type == OF_PTM || f->type == OF_NULL || f->type == OF_LINUX || f->type == OF_KMSG ||
-        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK || f->type == OF_FB || f->type == OF_INPUT) {
+    if (f->type == OF_TTY || f->type == OF_PTM || f->type == OF_NULL || f->type == OF_KMSG ||
+        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK) {
         int t = f->type;
         dev_stat(t == OF_TTY || t == OF_PTM || t == OF_ZERO || t == OF_BLK ? t : OF_NULL,
                  t == OF_TTY ? tty_rdev(f->ino) : 0);
@@ -829,6 +841,7 @@ static long do_stat(long dirfd, long flags)
         dev_stat(type, rdev);
         return 0;
     }
+    if (is_tmpfs(abs)) return tmpfs_stat(abs, !(flags & AT_SYMLINK_NOFOLLOW), (void *)client_buf);
     if (is_proc(abs)) {
         if (!(flags & AT_SYMLINK_NOFOLLOW) && procfs_kind(abs) == PROCFS_LINK) {
             char t[FS_PATH_MAX];
@@ -855,6 +868,7 @@ static long do_getdents(long fd, size_t len)
     if (!f) return -EBADF;
     if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
     if (f->type == OF_PROCDIR) return procfs_getdents(f->path, &f->off, (char *)client_buf, len);
+    if (f->type == OF_TMPDIR) return tmpfs_getdents(f->ino, &f->off, (char *)client_buf, len);
     if (f->type != OF_DIR) return -ENOTDIR;
     long r = fs_call(FS_OP_GETDENTS, f->ino, f->off, len);
     if (r >= 0) {
@@ -866,6 +880,15 @@ static long do_getdents(long fd, size_t len)
 
 static long do_chdir(const char *abs)
 {
+    if (is_tmpfs(abs)) {
+        uint8_t st[K_STAT_SIZE];
+        long r = tmpfs_stat(abs, true, st);
+        if (r < 0) return r;
+        uint32_t m; memcpy(&m, st + 24, 4);
+        if (!S_ISDIR(m)) return -ENOTDIR;
+        memcpy(cur->cwd, abs, strlen(abs) + 1);
+        return 0;
+    }
     if (is_proc(abs)) {
         if (procfs_kind(abs) != PROCFS_DIR) return -ENOTDIR;
         memcpy(cur->cwd, abs, strlen(abs) + 1);
@@ -900,11 +923,13 @@ static long path_op(long nr, long dirfd, long a, long b)
         }
         return -EPERM;
     case __NR_mkdir:
+        if (is_tmpfs(abs)) return tmpfs_mkdir(abs, a);
         if ((r = may_change_dir(abs))) return r;
         fs_set_path(0, abs);
         r = fs_call(FS_OP_CREATE, S_IFDIR | (a & 07777 & ~cur->umask), cur->euid, cur->egid);
         return r < 0 ? r : 0;
     case __NR_unlink:
+        if (is_tmpfs(abs)) return tmpfs_unlink(abs, a != 0);
         if (dev_type(abs) != OF_FREE) return -EBUSY;
         if ((r = may_remove(abs))) return r;
         if (!a) {                                      /* a program running from it keeps its pages */
@@ -914,6 +939,7 @@ static long path_op(long nr, long dirfd, long a, long b)
         fs_set_path(0, abs);
         return fs_call(FS_OP_UNLINK, a, 0, 0);       /* a: 1 = rmdir */
     case __NR_readlink: {
+        if (is_tmpfs(abs)) return tmpfs_readlink(abs, (char *)client_buf, a);
         if (is_proc(abs)) return procfs_readlink(abs, (char *)client_buf, a);
         long ino = fs_lookup(abs, false, &mode, NULL);
         if (ino < 0) return ino;
@@ -925,6 +951,7 @@ static long path_op(long nr, long dirfd, long a, long b)
         return r;
     }
     case __NR_truncate: {
+        if (is_tmpfs(abs)) return tmpfs_truncate_path(abs, a);
         long ino = fs_lookup(abs, true, &mode, NULL);
         if (ino < 0) return ino;
         if (S_ISDIR(mode)) return -EISDIR;
@@ -933,6 +960,7 @@ static long path_op(long nr, long dirfd, long a, long b)
         return fs_call(FS_OP_TRUNCATE, ino, a, 0);
     }
     case __NR_access: {
+        if (is_tmpfs(abs)) return tmpfs_access(abs, a & 7);
         if (dev_type(abs) != OF_FREE) return 0;
         if (is_proc(abs)) return procfs_kind(abs) == PROCFS_NONE ? -ENOENT : 0;
         long ino = fs_lookup(abs, true, &mode, NULL);
@@ -941,6 +969,7 @@ static long path_op(long nr, long dirfd, long a, long b)
         return cred_may_real(cur, mode, last_uid, last_gid, a & 7) ? 0 : -EACCES;
     }
     case __NR_chmod: {
+        if (is_tmpfs(abs)) return tmpfs_chmod(abs, a);
         if (dev_type(abs) != OF_FREE) return 0;   /* devices (a pty's slave: screen): as chown */
         long ino = fs_lookup(abs, true, NULL, NULL);
         if (ino < 0) return ino;
@@ -963,6 +992,8 @@ static long do_rename(long olddirfd, long newdirfd)
     if (r) return r;
     r = normalize(newdirfd, client_path(POSIX_BUF_PATH2), to);
     if (r) return r;
+    if (is_tmpfs(from) && is_tmpfs(to)) return tmpfs_rename(from, to);
+    if (is_tmpfs(from) || is_tmpfs(to)) return -EXDEV;
     if ((r = may_remove(from))) return r;
     long tino = fs_lookup(to, false, NULL, NULL);
     r = tino >= 0 ? may_remove(to) : may_change_dir(to);
@@ -995,6 +1026,7 @@ static long do_symlink(long newdirfd)
     if (!*target) return -ENOENT;
     long r = normalize(newdirfd, client_path(POSIX_BUF_PATH2), link);
     if (r) return r;
+    if (is_tmpfs(link)) return tmpfs_symlink(target, link);
     static char saved_target[FS_PATH_MAX];               /* may_change_dir reuses the buffers */
     memcpy(saved_target, target, strlen(target) + 1);
     if ((r = may_change_dir(link))) return r;
@@ -1037,12 +1069,6 @@ static short fd_poll(int fd, short events, bool wait)
         if (!r && wait && out) pp->wwait |= WAIT_BIT(cur);
         break;
     }
-    case OF_LINUX: {
-        int b = bridge_poll(f->ino, in, out, wait);
-        if (b & 1) r |= POLLIN;
-        if (b & 4) r |= POLLOUT;
-        break;
-    }
     case OF_EVENTFD:
         r = evfd_poll(f, events, in, out, wait);
         break;
@@ -1051,9 +1077,6 @@ static short fd_poll(int fd, short events, bool wait)
         break;
     case OF_SIGNALFD:
         r = sfd_poll(f, in, wait);
-        break;
-    case OF_INPUT:
-        r = evdev_poll(f, wait ? cur : NULL, events);
         break;
     case OF_EPOLL:                         /* epoll nested in poll: never ready (not implemented) */
         break;
@@ -1258,7 +1281,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_fchdir:
         f = fd_get(a1);
         if (!f) return -EBADF;
-        if (f->type != OF_DIR && f->type != OF_PROCDIR) return -ENOTDIR;
+        if (f->type != OF_DIR && f->type != OF_PROCDIR && f->type != OF_TMPDIR) return -ENOTDIR;
         memcpy(cur->cwd, f->path, strlen(f->path) + 1);
         return 0;
     case __NR_mknod:      return path_op(__NR_mknod, AT_FDCWD, a2, 0);
@@ -1282,6 +1305,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         f = fd_get(a1);
         if (!f) return -EBADF;
         if (f->type == OF_SHM) return a2 < 0 ? -EINVAL : mem_shm_truncate(f->ino, a2);
+        if (f->type == OF_TMPFILE) return a2 < 0 || (f->flags & O_ACCMODE) == O_RDONLY ? -EINVAL : tmpfs_truncate(f->ino, a2);
         if (f->type != OF_FILE || (f->flags & O_ACCMODE) == O_RDONLY) return -EINVAL;
         proc_image_release(f->ino);
         return fs_call(FS_OP_TRUNCATE, f->ino, a2, 0);
@@ -1293,6 +1317,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_fchmod:
         f = fd_get(a1);
         if (!f) return -EBADF;
+        if (f->type == OF_TMPFILE || f->type == OF_TMPDIR) return tmpfs_chmod_ino(f->ino, a2);
         if (f->type != OF_FILE && f->type != OF_DIR) return -EINVAL;
         {
             uint32_t fuid, fgid;
@@ -1332,8 +1357,6 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
             if (n >= 0) microkit_mr_set(1, n);
             return n < 0 ? n : 0;
         }
-        if (f->type == OF_FB) return fbdev_ioctl(f, cur, a2, a3);
-        if (f->type == OF_INPUT) return evdev_ioctl(f, cur, a2, a3);
         return f->type == OF_TTY || f->type == OF_PTM ? tty_ioctl(f->ino, f->type == OF_PTM, a2, a3) : -ENOTTY;
     case __NR_dup:        return do_dup(a1, 0, false, false);
     case __NR_dup2:       return do_dup(a1, a2, true, false);
@@ -1342,7 +1365,6 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_fdatasync: {
         f = fd_get(a1);
         if (!f) return -EBADF;
-        if (f->type == OF_FB) { fbdev_flush(f); return 0; }
         return fs_call(FS_OP_SYNC, 0, 0, 0);
     }
     case __NR_sync:       fs_call(FS_OP_SYNC, 0, 0, 0); return 0;
@@ -1365,6 +1387,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_fchown:
         f = fd_get(a1);
         if (!f) return -EBADF;
+        if (f->type == OF_TMPFILE || f->type == OF_TMPDIR) return tmpfs_chown_ino(f->ino, a2, a3);
         if (f->type != OF_FILE && f->type != OF_DIR) return 0;   /* tty, pipes: no owner on disk */
         {
             uint32_t fuid, fgid;
@@ -1385,16 +1408,12 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         if (fd < 0) ofile_release(of);
         return fd;
     }
-    case __NR_mmap:                                    /* shared memfd or /dev/fb0; the runtime does the rest */
+    case __NR_mmap:                                    /* shared memfd; the runtime does the rest */
         f = fd_get(a5);
         if (!f) return -EBADF;
         if (!(a4 & 1)) return -ENODEV;                 /* MAP_SHARED */
-        if (f->type == OF_FB) {
-            long id = fbdev_mmap_id(f);
-            return id < 0 ? id : mem_shm_map(cur->slot, (int)id, a1, a2, a6, a3 & 2);
-        }
         if (f->type != OF_SHM) return -ENODEV;
-        return mem_shm_map(cur->slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */
+        return mem_shm_map(cur->mem_slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */
     case __NR_flock:                                   /* file locks: a single user, accepted */
         return fd_get(a1) ? 0 : -EBADF;
     case __NR_eventfd:         return evfd_new(a1, 0);
@@ -1428,6 +1447,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
 
 void vfs_init(void)
 {
+    tmpfs_init();
 }
 
 /* Hands the clock to fs_ext2 to timestamp files */
@@ -1497,14 +1517,27 @@ long vfs_normalize(struct proc *p, const char *path, char *out)
     return r;
 }
 
+#define TMPFS_INO_BIT 0x40000000U
+
 long vfs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size)
 {
+    if (is_tmpfs(abs)) {
+        long r = tmpfs_lookup(abs, follow, mode, size);
+        return r < 0 ? r : (long)((uint32_t)r | TMPFS_INO_BIT);
+    }
     return fs_lookup(abs, follow, mode, size);
 }
 
 /* Owner of an inode (struct stat: st_uid at 28, st_gid at 32) */
 long vfs_owner(uint32_t ino, uint32_t *uid, uint32_t *gid)
 {
+    if (ino & TMPFS_INO_BIT) {
+        int64_t st[18];
+        tmpfs_stat_ino(ino & ~TMPFS_INO_BIT, st);
+        memcpy(uid, (char *)st + 28, 4);
+        memcpy(gid, (char *)st + 32, 4);
+        return 0;
+    }
     long r = fs_call(FS_OP_STAT, ino, 0, 0);
     if (r < 0) return r;
     memcpy(uid, (char *)fs_buf + 28, 4);
@@ -1516,6 +1549,19 @@ long vfs_owner(uint32_t ino, uint32_t *uid, uint32_t *gid)
 /* Reads a file straight into a process's memory (exec), from fs_ext2's buffer */
 long vfs_read_to_proc(uint32_t ino, uint64_t off, int slot, uintptr_t vaddr, size_t len)
 {
+    if (ino & TMPFS_INO_BIT) {
+        char buf[4096];
+        size_t done = 0;
+        while (done < len) {
+            size_t chunk = len - done < sizeof buf ? len - done : sizeof buf;
+            long r = tmpfs_read(ino & ~TMPFS_INO_BIT, off + done, buf, chunk);
+            if (r < 0) return r;
+            if (r == 0) break;
+            if (!mem_copy_in(slot, vaddr + done, buf, r)) return -ENOMEM;
+            done += r;
+        }
+        return done;
+    }
     size_t done = 0;
     while (done < len) {
         size_t chunk = len - done < FS_BUF_SIZE ? len - done : FS_BUF_SIZE;
@@ -1530,6 +1576,7 @@ long vfs_read_to_proc(uint32_t ino, uint64_t off, int slot, uintptr_t vaddr, siz
 
 long vfs_read_file(uint32_t ino, uint64_t off, void *dst, size_t len)
 {
+    if (ino & TMPFS_INO_BIT) return tmpfs_read(ino & ~TMPFS_INO_BIT, off, dst, len);
     size_t done = 0;
     while (done < len) {
         size_t chunk = len - done < FS_BUF_SIZE ? len - done : FS_BUF_SIZE;

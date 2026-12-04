@@ -101,7 +101,11 @@ static struct proc *proc_alloc(void)
             memset(p, 0, sizeof(*p));
             p->state = P_RUN;
             p->pid = next_pid++;
+            p->tgid = p->pid;
             p->slot = -1;
+            p->mem_slot = -1;
+            p->buf_vaddr = PROC_BUF_BASE;
+            p->fdt = p->fdt_storage;
             p->start_ns = timer_now_ns();
             return p;
         }
@@ -115,7 +119,26 @@ static int slot_alloc(struct proc *p)
         if (!slot_owner[s] && slot_make(s)) {
             slot_owner[s] = p;
             p->slot = s;
+            p->mem_slot = s;
+            p->buf_vaddr = PROC_BUF_BASE;
+            slot_drain(s);
             mem_slot_consumed_us(s);                     /* the CPU used before belonged to another process */
+            return s;
+        }
+    }
+    return -1;
+}
+
+static int slot_alloc_thread(struct proc *t, int leader_slot)
+{
+    for (int s = 0; s < PROC_SLOTS; s++) {
+        if (!slot_owner[s] && slot_make_thread(s, leader_slot)) {
+            slot_owner[s] = t;
+            t->slot = s;
+            t->mem_slot = leader_slot;
+            t->buf_vaddr = THREAD_BUF_BASE(s);
+            slot_drain(s);
+            mem_slot_consumed_us(s);
             return s;
         }
     }
@@ -350,14 +373,10 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
     p->sig_pending &= p->sig_ignored ? ~p->sig_ignored : ~0ULL;
     set_name(p, abs);
 
-#ifdef __wasm__
-    return mem_wasm_exec(slot, ino, size, args, args_len, argc, envc);
-#else
     seL4_UserContext ctx;
     memset(&ctx, 0, sizeof ctx);
     arch_ctx_start(&ctx, eh.e_entry, sp, 0);
     return start_thread(slot, &ctx);
-#endif
 }
 
 static long sys_execve(void)
@@ -425,7 +444,7 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
 
     /* Copy every page of the parent (the ones that exist: the others show up
      * zeroed in both when touched) */
-    int ps = cur->slot, cs = c->slot;
+    int ps = cur->mem_slot, cs = c->slot;
     if (!mem_fork(cs, ps)) {
         tty_puts("[posix] fork: out of memory\n");
         proc_exit(c, SIGKILL);
@@ -452,10 +471,85 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
 
 static void free_proc(struct proc *p) { p->state = P_FREE; }
 
+#define CLONE_PARENT_SETTID  0x00100000
+#define CLONE_CHILD_CLEARTID 0x00200000
+#define CLONE_CHILD_SETTID   0x01000000
+
+static long sys_clone_thread(uint64_t flags, uintptr_t sp, uintptr_t ptid, uintptr_t ctid, uintptr_t tls, uintptr_t entry)
+{
+    if (!sp || !entry) return -EINVAL;
+    struct proc *ldr = cur->leader ? cur->leader : cur;
+    struct proc *t = proc_alloc();
+    if (!t) return -EAGAIN;
+    if (slot_alloc_thread(t, ldr->slot) < 0) {
+        t->state = P_FREE;
+        return -EAGAIN;
+    }
+    t->leader = ldr;
+    t->tgid = ldr->pid;
+    t->ppid = ldr->ppid;
+    t->pgid = ldr->pgid;
+    t->sid = ldr->sid;
+    t->fdt = ldr->fdt;
+    memcpy(t->cwd, ldr->cwd, sizeof t->cwd);
+    t->umask = ldr->umask;
+    t->sig_caught = ldr->sig_caught;
+    t->sig_ignored = ldr->sig_ignored;
+    memcpy(t->rlim, ldr->rlim, sizeof t->rlim);
+    t->nice = ldr->nice;
+    cred_copy(t, ldr);
+    memcpy(t->name, ldr->name, sizeof t->name);
+    if (flags & CLONE_CHILD_CLEARTID) t->clear_child_tid = ctid;
+    if ((flags & CLONE_PARENT_SETTID) && ptid)
+        mem_copy_user(ldr->slot, ptid, &t->pid, sizeof(int));
+    if ((flags & CLONE_CHILD_SETTID) && ctid)
+        mem_copy_user(ldr->slot, ctid, &t->pid, sizeof(int));
+
+    seL4_UserContext ctx;
+    memset(&ctx, 0, sizeof ctx);
+    arch_ctx_start(&ctx, entry, arch_call_sp(sp), tls);
+    arch_ctx_set_args(&ctx, t->buf_vaddr, THREAD_IPCBUF(t->slot));
+    if (start_thread(t->slot, &ctx)) {
+        slot_halt(t->slot);
+        mem_thread_free(t->slot, ldr->slot);
+        slot_owner[t->slot] = NULL;
+        t->state = P_FREE;
+        return -EAGAIN;
+    }
+    return t->pid;
+}
+
+static void proc_exit_thread(struct proc *p)
+{
+    if (p->state != P_RUN) return;
+    futex_cancel(p);
+    if (p->clear_child_tid) {
+        int zero = 0;
+        mem_copy_user(p->mem_slot, p->clear_child_tid, &zero, sizeof zero);
+        futex_wake_slot(p->mem_slot, p->clear_child_tid, 1);
+        p->clear_child_tid = 0;
+    }
+    if (p->slot >= 0) {
+        slot_halt(p->slot);
+        mem_thread_free(p->slot, p->mem_slot);
+        slot_owner[p->slot] = NULL;
+        p->slot = -1;
+    }
+    p->state = P_FREE;
+}
+
 /* Terminates a process. status in wait() format: (code << 8) or signal */
 void proc_exit(struct proc *p, int status)
 {
+    if (p->leader) p = p->leader;
     if (p->state != P_RUN) return;
+    /* Stop and free any secondary threads sharing this process */
+    for (int i = 0; i < NPROC; i++) {
+        struct proc *t = &procs[i];
+        if (t->state == P_RUN && t->leader == p)
+            proc_exit_thread(t);
+    }
+    futex_cancel(p);
     if (p->slot >= 0) {
         slot_halt(p->slot);
         procfs_account(p);
@@ -737,7 +831,7 @@ static void async_signal(struct proc *p)
 static long async_return(uintptr_t frame)
 {
     struct posix_async_frame f;
-    if (!mem_copy_from_user(cur->slot, frame, &f, sizeof f)) return -EFAULT;
+    if (!mem_copy_from_user(cur->mem_slot, frame, &f, sizeof f)) return -EFAULT;
     seL4_CPtr tcb = slot_tcb(cur->slot);
     seL4_TCB_Suspend(tcb);
     seL4_UserContext r;
@@ -1095,8 +1189,9 @@ bool proc_fault(int slot, long label)
 bool proc_handles(long nr)
 {
     switch (nr) {
-    case __NR_fork: case __NR_vfork: case __NR_execve: case __NR_wait4: case __NR_exit: case __NR_exit_group:
-    case __NR_getpid: case __NR_getppid: case __NR_kill:
+    case __NR_fork: case __NR_vfork: case __NR_clone: case __NR_execve: case __NR_wait4: case __NR_exit: case __NR_exit_group:
+    case __NR_getpid: case __NR_getppid: case __NR_gettid: case __NR_set_tid_address: case __NR_kill: case __NR_tgkill:
+    case __NR_futex:
     case __NR_setpgid: case __NR_getpgid: case __NR_getpgrp: case __NR_setsid: case __NR_getsid:
     case __NR_rt_sigaction: case __NR_rt_sigsuspend: case POSIX_SYS_ASYNC: case POSIX_SYS_ASYNC_RETURN: case __NR_prlimit64:
     case __NR_getpriority: case __NR_setpriority:
@@ -1107,19 +1202,28 @@ bool proc_handles(long nr)
     return false;
 }
 
-long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5)
+long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6)
 {
     struct proc *q;
     switch (nr) {
     case __NR_fork:
     case __NR_vfork:      return sys_fork(a1, a2, a3, a4, a5);
+    case __NR_clone:      return sys_clone_thread(a1, a2, a3, a4, a5, a6);
     case __NR_execve:     return sys_execve();
     case __NR_wait4:      return sys_wait4(a1, a3);
     case __NR_exit:
+        if (cur->leader) { proc_exit_thread(cur); return 0; }
+        proc_exit(cur, (a1 & 0xff) << 8); return 0;
     case __NR_exit_group: proc_exit(cur, (a1 & 0xff) << 8); return 0;
-    case __NR_getpid:     return cur->pid;
+    case __NR_getpid:     return cur->tgid;
+    case __NR_gettid:     return cur->pid;
+    case __NR_set_tid_address:
+        cur->clear_child_tid = (uintptr_t)a1;
+        return cur->pid;
     case __NR_getppid:    return cur->orphan ? 1 : cur->ppid;
     case __NR_kill:       return sys_kill(a1, a2);
+    case __NR_tgkill:     return sys_kill(a2, a3);
+    case __NR_futex:      return sys_futex((uintptr_t)a1, (int)a2, (uint32_t)a3, a4);
     case __NR_setpgid:
         q = a1 ? proc_by_pid(a1) : cur;
         if (!q || (q != cur && q->ppid != cur->pid)) return -ESRCH;
@@ -1176,7 +1280,7 @@ long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64
     case __NR_reboot:     return sys_reboot(a1, a3);
     case __NR_munmap:                      /* the runtime already freed the range: give the pages back */
         if ((uintptr_t)a1 >= PROC_HEAP_BASE && (uintptr_t)a1 + a2 <= PROC_MMAP_BASE + PROC_MMAP_SIZE)
-            mem_free_range(cur->slot, a1, a2);
+            mem_free_range(cur->mem_slot, a1, a2);
         return 0;
     }
     return -ENOSYS;
@@ -1198,7 +1302,7 @@ void proc_start_init(void)
         tty_puts("[posix] no free slot for init\n");
         return;
     }
-    p->pid = 1;
+    p->pid = p->tgid = 1;
     p->ppid = 0;
     p->pgid = p->sid = 1;
     rlimit_defaults(p);

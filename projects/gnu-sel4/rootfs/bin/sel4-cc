@@ -1,0 +1,7 @@
+#!/bin/sh
+# Native sel4-cc wrapper inside GNU/seL4
+export TMPDIR="${TMPDIR:-/ram}"
+exec clang --target=x86_64-linux-musl -nostdinc -isystem /usr/include \
+    -fno-pic -fno-stack-protector -static -nostdlib -fuse-ld=lld \
+    -Wl,--threads=1 -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 \
+    /usr/lib/crt0.o "$@" /usr/lib/libsel4posix.a /usr/lib/libc.a

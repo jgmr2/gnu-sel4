@@ -56,12 +56,29 @@
 /* Programs do not link libmicrokit: IPC with the seL4 API directly.
  * The slot's POSIX_CHANNEL is the capability BASE_ENDPOINT_CAP + channel. */
 #ifndef __wasm__
-#define mr_set(i, v) seL4_SetMR(i, v)
-#define mr_get(i)    seL4_GetMR(i)
+static __thread seL4_IPCBuffer *__rt_ipcbuf_tls;
+static __thread uintptr_t __rt_buf_tls;
+static __attribute__((noinline)) seL4_IPCBuffer *rt_ipcbuf(void)
+{
+    if (!arch_get_tp()) return (seL4_IPCBuffer *)0x30100000UL;
+    seL4_IPCBuffer *p = __rt_ipcbuf_tls;
+    return p ? p : (seL4_IPCBuffer *)0x30100000UL;
+}
+static __attribute__((noinline)) uintptr_t rt_buf(void)
+{
+    if (!arch_get_tp()) return 0x30000000UL;
+    uintptr_t b = __rt_buf_tls;
+    return b ? b : 0x30000000UL;
+}
+#define mr_set(i, v) (rt_ipcbuf()->msg[(i)] = (seL4_Word)(v))
+#define mr_get(i)    (rt_ipcbuf()->msg[(i)])
 #endif
 
 static uintptr_t brk_cur = PROC_HEAP_BASE, mmap_cur = PROC_MMAP_BASE;
 static long my_pid;
+static __thread long __rt_tid;
+#undef PROC_BUF_BASE
+#define PROC_BUF_BASE rt_buf()
 
 /* ------------------------------------------------------------------ */
 /* Signals (process-local state)                                      */
@@ -159,15 +176,14 @@ static int deliver_signals(void)
 static long server_call(long n, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6)
 {
     for (;;) {
-        mr_set(0, n);
-        mr_set(1, a1);
-        mr_set(2, a2);
-        mr_set(3, a3);
+        seL4_Word m0 = (seL4_Word)n, m1 = (seL4_Word)a1, m2 = (seL4_Word)a2, m3 = (seL4_Word)a3;
         mr_set(4, a4);
         mr_set(5, a5);
         mr_set(6, a6);
-        seL4_Call(BASE_ENDPOINT_CAP + POSIX_CHANNEL, seL4_MessageInfo_new(0, 0, 0, POSIX_NUM_MRS));
-        long r = (long)mr_get(0);
+        seL4_CallWithMRs(BASE_ENDPOINT_CAP + POSIX_CHANNEL, seL4_MessageInfo_new(0, 0, 0, POSIX_NUM_MRS),
+                         &m0, &m1, &m2, &m3);
+        mr_set(0, m0); mr_set(1, m1); mr_set(2, m2); mr_set(3, m3);
+        long r = (long)m0;
         sig_pending |= mr_get(POSIX_MR_SIGNALS);
         if (r != POSIX_STOPPED) return r;
         seL4_Word badge;                          /* stopped: until SIGCONT */
@@ -1062,10 +1078,51 @@ static long sys_wait4(long pid, int *status, long options, struct rusage *ru)
     return r;
 }
 
+_Noreturn static void sys_exit_thread(long code)
+{
+    server_call(SYS_exit, code, 0, 0, 0, 0, 0);
+    for (;;) seL4_Wait(INPUT_CAP, NULL);
+}
+
 _Noreturn static void sys_exit(long code)
 {
     server_call(SYS_exit_group, code, 0, 0, 0, 0, 0);
     for (;;) seL4_Wait(INPUT_CAP, NULL);         /* the server has already stopped this slot */
+}
+
+__attribute__((used)) static _Noreturn void __thread_start(uintptr_t buf_base, uintptr_t ipcbuf, int (*func)(void *), void *arg)
+{
+    __rt_ipcbuf_tls = (seL4_IPCBuffer *)ipcbuf;
+    __rt_buf_tls = buf_base;
+    int r = func(arg);
+    sys_exit_thread(r);
+}
+
+#ifdef __x86_64__
+__attribute__((naked)) static void __thread_entry(void)
+{
+    __asm__("mov 8(%rsp), %rdx\n mov 16(%rsp), %rcx\n jmp __thread_start");
+}
+#endif
+
+int __clone(int (*func)(void *), void *stack, int flags, void *arg, int *ptid, void *tls, int *ctid)
+{
+#ifdef __x86_64__
+    if (!func) return -EINVAL;
+    if (!(flags & 0x10000)) {          /* posix_spawn / vfork (not CLONE_THREAD) */
+        long pid = sys_fork();
+        if (pid == 0) sys_exit(func(arg));
+        return (int)pid;
+    }
+    if (!stack) return -EINVAL;
+    uintptr_t sp = ((uintptr_t)stack & ~15UL) - 16;
+    ((uintptr_t *)sp)[0] = (uintptr_t)func;
+    ((uintptr_t *)sp)[1] = (uintptr_t)arg;
+    return (int)server_call(SYS_clone, flags, sp, (uintptr_t)ptid, (uintptr_t)ctid, (uintptr_t)tls, (uintptr_t)__thread_entry);
+#else
+    (void)func; (void)stack; (void)flags; (void)arg; (void)ptid; (void)tls; (void)ctid;
+    return -ENOSYS;
+#endif
 }
 
 static long getpid_cached(void)
@@ -1243,19 +1300,29 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
     case SYS_arch_prctl:     return a1 == ARCH_SET_FS ? set_fs_base(a2) : -EINVAL;
 #endif
     case SYS_set_thread_area: return set_fs_base(a1);
-    case SYS_set_tid_address:
-    case SYS_gettid:
-    case SYS_getpid:         return getpid_cached();
+    case SYS_set_tid_address: return server_call(SYS_set_tid_address, a1, 0, 0, 0, 0, 0);
+    case SYS_gettid:          return __rt_tid ? __rt_tid : (__rt_tid = server_call(SYS_gettid, 0, 0, 0, 0, 0, 0));
+    case SYS_getpid:          return getpid_cached();
     /* processes */
     case SYS_fork:
     case SYS_vfork:          return sys_fork();
     case SYS_clone:          /* fork and vfork as aarch64's musl makes them: clone(SIGCHLD), and
-                                * with CLONE_VM|CLONE_VFORK (a fork here, as SYS_vfork is); no threads */
+                                * with CLONE_VM|CLONE_VFORK (a fork here, as SYS_vfork is) */
         return (a1 & ~(0x100 | 0x4000)) == SIGCHLD && !a2 ? sys_fork() : -ENOSYS;
     case SYS_execve:         return sys_execve((const char *)a1, (char *const *)a2, (char *const *)a3);
     case SYS_wait4:          return sys_wait4(a1, (int *)a2, a3, (struct rusage *)a4);
-    case SYS_exit:
+    case SYS_exit:           sys_exit_thread(a1);
     case SYS_exit_group:     sys_exit(a1);
+    case SYS_futex: {
+        int cmd = (int)a2 & 0x7f;
+        int64_t timeout_ns = -1;
+        if ((cmd == 0 || cmd == 9) && a4) {
+            const struct timespec *ts = (const struct timespec *)a4;
+            timeout_ns = (int64_t)ts->tv_sec * 1000000000LL + ts->tv_nsec;
+            if (timeout_ns <= 0) timeout_ns = 1;
+        }
+        return server_call_blocking(SYS_futex, a1, a2, a3, timeout_ns);
+    }
     case SYS_pipe:
     case SYS_pipe2: {
         long r = server_call(SYS_pipe2, n == SYS_pipe2 ? a2 : 0, 0, 0, 0, 0, 0);

@@ -103,7 +103,13 @@ enum { P_FREE, P_RUN, P_ZOMBIE };
 struct proc {
     int state;
     int pid, ppid, pgid, sid;
+    int tgid;                       /* thread group ID (= pid for leader) */
     int slot;                       /* slot it runs in (-1 if it is a zombie) */
+    int mem_slot;                   /* slot owning the VSpace (= slot for leader) */
+    uintptr_t buf_vaddr;            /* shared buffer vaddr in mem_slot */
+    struct proc *leader;            /* NULL for process leader; leader for threads */
+    uintptr_t clear_child_tid;      /* CLONE_CHILD_CLEARTID address */
+    bool futex_pending, futex_woken;
     int status;                     /* status for wait() once it is a zombie */
     bool orphan;                    /* its parent exited: nobody will wait() */
     uint64_t img_end;               /* end of the loaded image (for fork) */
@@ -120,7 +126,8 @@ struct proc {
     int ngroups;
 
     /* files */
-    struct { int of; bool cloexec; } fdt[NFD];
+    struct fd_entry { int of; bool cloexec; } fdt_storage[NFD];
+    struct fd_entry *fdt;
     char cwd[FS_PATH_MAX];
     uint32_t umask;
 
@@ -166,10 +173,8 @@ extern bool reply_direct;           /* the call put its data at the program's bu
 extern uintptr_t client_buf;        /* its shared buffer (in its slot's window) */
 
 #define FS_CH        21             /* SERVER_FS_CHANNEL_ID in meta.py */
-#define BRIDGE_CH    22             /* SERVER_BRIDGE_CHANNEL_ID in meta.py (to CLIENT_VMM) */
 #define NET_CH       23             /* SERVER_NET_CHANNEL_ID in meta.py (to netstack) */
 #define NET_LEASE_CH 24             /* SERVER_LEASE_CHANNEL_ID: netstack obtained/renewed the DHCP lease */
-#define FBCON_CH     25             /* SERVER_FBCON_CHANNEL_ID: fbcon input / VT switch */
 #define PROC_INDEX(p) ((int)((p) - procs))
 /* A set of processes waiting for something: bit = process index */
 typedef unsigned __int128 waitmask_t;    /* NPROC bits */
@@ -179,7 +184,7 @@ typedef unsigned __int128 waitmask_t;    /* NPROC bits */
 void proc_init(void);
 void proc_start_init(void);
 bool proc_handles(long nr);
-long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5);
+long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6);
 struct proc *proc_by_slot(int slot);
 struct proc *proc_by_pid(int pid);
 void proc_wake(struct proc *p);
@@ -208,15 +213,15 @@ void mem_init(void);
 uint64_t mem_total(void);
 uint64_t mem_free(void);
 bool slot_make(int s);
+bool slot_make_thread(int ts, int leader_slot);
+void mem_thread_free(int ts, int leader_slot);
 seL4_CPtr slot_tcb(int s);
 void slot_signal(int s);
+void slot_drain(int s);
 bool sfd_signal(int pid, int sig);
 void slot_suspend(int s);                      /* stopped (SIGSTOP) until slot_resume */
 void slot_resume(int s);
-void slot_halt(int s);                         /* it runs no more: exit (wasm: its worker ends) */
-#ifdef __wasm__
-long mem_wasm_exec(int s, long ino, uint64_t size, const char *args, size_t args_len, uint32_t argc, uint32_t envc);
-#endif
+void slot_halt(int s);                         /* it runs no more: exit */
 uintptr_t proc_win(int s, uintptr_t vaddr);    /* the shared buffer of slot s (contiguous) */
 uint8_t *mem_page_ptr(int s, uintptr_t v);     /* byte v of slot s as the server sees it (page must exist) */
 bool mem_copy_in(int s, uintptr_t v, const void *src, size_t n);   /* src NULL: clear */
@@ -230,7 +235,7 @@ void mem_slot_set_prio(int s, int prio);
 void proc_apply_nice(struct proc *p);
 void proc_image_release(uint32_t ino);         /* before a file is changed: load it in full where it runs */
 bool mem_ensure(int s, uintptr_t vaddr, size_t len);
-bool mem_buf_ensure(int s, size_t len);        /* the first len bytes of the shared buffer exist */
+bool mem_buf_ensure(int s, uintptr_t buf_base, size_t len);        /* the first len bytes of the shared buffer exist */
 void mem_free_range(int s, uintptr_t vaddr, size_t len);
 void mem_free_all(int s);
 bool mem_fork(int cs, int ps);
@@ -244,6 +249,9 @@ long mem_shm_truncate(int id, uint64_t size);
 long mem_shm_rw(int id, uint64_t off, void *buf, size_t len, bool write);
 long mem_shm_map(int s, int id, uintptr_t vaddr, size_t len, uint64_t off, bool write);
 uint64_t mem_slot_consumed_us(int s);      /* CPU consumed since the last query */
+uint32_t mem_kframe_alloc(void);
+void *mem_kframe_ptr(uint32_t frame);
+void mem_kframe_free(uint32_t frame);
 
 /* procfs.c: virtual /proc (for procps: ps, top, free, uptime...) */
 enum { PROCFS_NONE, PROCFS_DIR, PROCFS_FILE, PROCFS_LINK };
@@ -285,21 +293,15 @@ void timer_rearm(void);
 extern uint64_t fs_flush_at;                   /* vfs.c: fs_ext2 write-back due (timer ns; 0: nothing) */
 long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3);
 
-/* bridge.c: bridge to the Linux VM (include/sel4posix/bridge.h) */
-void bridge_init(void);
-
-void bridge_notified(void);
-long bridge_open(void);
-void bridge_close(int sid);
-long bridge_write(int sid, const uint8_t *rec, size_t len);
-long bridge_read(int sid, uint8_t *out, size_t len);
-int  bridge_poll(int sid, bool want_in, bool want_out, bool wait);
+/* futex.c */
+long sys_futex(uintptr_t uaddr, int op, uint32_t val, int64_t timeout_ns);
+long futex_wake_slot(int mem_slot, uintptr_t uaddr, uint32_t n);
+void futex_cancel(struct proc *p);
 
 /* tty.c: terminals (0 = the console, 1..NTTY-1 = pseudo-terminals /dev/pts/0...) */
 #define NTTY 17
 void tty_init(void);
 void tty_notified(unsigned ch);
-void fbdev_notified(unsigned ch);
 long tty_open(const char *abs, uint32_t flags, bool *master);   /* -> tty index or -errno */
 void tty_close(int tty, bool master);
 int  tty_pts_number(const char *abs);       /* "/dev/pts/<n>" -> n, or -1 */

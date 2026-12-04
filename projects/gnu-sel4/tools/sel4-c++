@@ -1,0 +1,25 @@
+#!/bin/sh
+# sel4-c++: C++ compiler for GNU/seL4 programs (clang++ + libc++ + libc++abi + libunwind + musl).
+# SPDX-License-Identifier: BSD-2-Clause
+SYSROOT=$(cd "$(dirname "$0")/.." && pwd)
+ARCH=$(cat "$SYSROOT/arch" 2>/dev/null || echo x86_64)
+CXX="clang++ --target=$ARCH-linux-musl"
+CCACHE=
+[ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1 && CCACHE=ccache
+FLAGS="-nostdinc++ -isystem $SYSROOT/include/c++/v1 -nostdinc -isystem $SYSROOT/include -isystem $($CXX -print-resource-dir)/include -fno-pic -fno-stack-protector -ffunction-sections -fdata-sections"
+[ "$ARCH" = aarch64 ] && FLAGS="$FLAGS -mstrict-align"
+
+link=1
+for a in "$@"; do
+    case "$a" in -c|-S|-E|-M|-MM) link=0 ;; esac
+done
+
+if [ "$link" = 1 ]; then
+    RT=$($CXX --rtlib=compiler-rt -print-libgcc-file-name)
+    [ "$ARCH" = aarch64 ] && RT=$(ls /usr/lib/gcc-cross/aarch64-linux-gnu/*/libgcc.a 2>/dev/null | tail -1)
+    exec $CXX $FLAGS -static -nostdlib -fuse-ld=lld \
+        -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 -Wl,--gc-sections -L"$SYSROOT/lib" \
+        "$SYSROOT/lib/crt0.o" "$@" -lc++ -lc++abi -lunwind "$SYSROOT/lib/libsel4posix.a" "$SYSROOT/lib/libc.a" "$RT"
+else
+    exec $CCACHE $CXX $FLAGS "$@"
+fi

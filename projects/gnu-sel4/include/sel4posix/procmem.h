@@ -31,6 +31,8 @@
 #define PROC_BUF_BASE     0x30000000UL      /* = POSIX_BUF_SIZE bytes */
 #endif
 #define PROC_IPCBUF       0x30100000UL      /* 4 KiB, after the shared buffer */
+#define THREAD_BUF_BASE(s) (0x30200000UL + (uintptr_t)(s) * 0x110000UL)
+#define THREAD_IPCBUF(s)   (THREAD_BUF_BASE(s) + 0x100000UL)
 #ifdef __wasm__                             /* in the process's own memory, which grows (it is
                                                contiguous) up to what is used: low, just above the
                                                program (its data and stack, from 0x110000) */

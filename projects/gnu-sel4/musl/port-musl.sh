@@ -67,7 +67,7 @@ wasm32)  EXTRA="-matomics -mbulk-memory -mexception-handling -mllvm -wasm-enable
 esac
 
 CC="clang --target=$TARGET" AR=llvm-ar RANLIB=llvm-ranlib \
-CFLAGS="-O2 -fno-pic -fno-stack-protector $EXTRA" \
+CFLAGS="-O2 -ffunction-sections -fdata-sections -fno-pic -fno-stack-protector $EXTRA" \
     ./configure --target=$ARCH-linux-musl --prefix="$PREFIX" --disable-shared --disable-wrapper >/dev/null
 make -j"$(nproc)" >/dev/null
 make install >/dev/null

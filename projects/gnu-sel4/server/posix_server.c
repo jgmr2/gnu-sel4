@@ -102,7 +102,7 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
         microkit_mr_set(POSIX_MR_SIGNALS, 0);
         return microkit_msginfo_new(0, POSIX_NUM_MRS);
     }
-    client_buf = proc_win(cur->slot, PROC_BUF_BASE);
+    client_buf = proc_win(cur->mem_slot, cur->buf_vaddr);
 
     /* Job control (proc.c): a stopped process stays parked; once continued, a call it had
      * finished when it stopped itself gets that result instead of running again */
@@ -130,7 +130,7 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     /* Calls that fill the shared buffer with up to a3 bytes: the pages past its first 64 KiB are
      * made when one first needs them (mem.c) */
     if ((n == __NR_read || n == __NR_pread64 || n == __NR_recvfrom || n == __NR_getdents64) &&
-        !mem_buf_ensure(cur->slot, (size_t)a3)) {
+        !mem_buf_ensure(cur->mem_slot, cur->buf_vaddr, (size_t)a3)) {
         microkit_mr_set(0, -ENOMEM);
         microkit_mr_set(POSIX_MR_DIRECT, 0);
         microkit_mr_set(POSIX_MR_SIGNALS, 0);
@@ -143,7 +143,7 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     if (cred_handles(n)) {
         r = cred_syscall(n, a1, a2, a3);
     } else if (proc_handles(n)) {
-        r = proc_syscall(n, a1, a2, a3, a4, a5);
+        r = proc_syscall(n, a1, a2, a3, a4, a5, a6);
     } else if (vfs_handles(n)) {
         r = vfs_syscall(n, a1, a2, a3, a4, a5, a6);
     } else {
@@ -214,10 +214,8 @@ seL4_Bool fault(microkit_child child, microkit_msginfo msginfo, microkit_msginfo
 void notified(microkit_channel ch)
 {
     cur = NULL;           /* no process made this call: signals sent from here are never "to itself" */
-    if (ch == BRIDGE_CH) bridge_notified();
-    else if (ch == NET_CH) net_notified();
+    if (ch == NET_CH) net_notified();
     else if (ch == NET_LEASE_CH) net_lease_changed();
-    else if (ch == FBCON_CH) fbdev_notified(ch);
     else if (!timer_notified(ch)) tty_notified(ch);
 }
 
@@ -225,7 +223,6 @@ void init(void)
 {
     clock_init();
     tty_init();
-    bridge_init();
     vfs_init();
     proc_init();
     mem_init();

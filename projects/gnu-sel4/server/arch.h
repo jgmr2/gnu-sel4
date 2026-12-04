@@ -63,6 +63,7 @@ static inline void arch_ctx_start(seL4_UserContext *c, uintptr_t pc, uintptr_t s
     c->rsp = sp;
     c->fs_base = tp;
 }
+static inline void arch_ctx_set_args(seL4_UserContext *c, uintptr_t a0, uintptr_t a1) { c->rdi = a0; c->rsi = a1; }
 /* A stack pointer for a function entered as if called (x86: the return address's slot) */
 static inline uintptr_t arch_call_sp(uintptr_t sp) { return (sp & ~15UL) - 8; }
 
@@ -113,6 +114,7 @@ static inline void arch_ctx_start(seL4_UserContext *c, uintptr_t pc, uintptr_t s
     c->sp = sp;
     c->tpidr_el0 = tp;
 }
+static inline void arch_ctx_set_args(seL4_UserContext *c, uintptr_t a0, uintptr_t a1) { c->x0 = a0; c->x1 = a1; }
 static inline uintptr_t arch_call_sp(uintptr_t sp) { return sp & ~15UL; }
 
 /* The physical counter (seL4 exports it to user mode: CONFIG_EXPORT_PCNT_USER) */

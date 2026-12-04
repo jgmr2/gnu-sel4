@@ -1,4 +1,0 @@
-# SPDX-License-Identifier: BSD-2-Clause
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-export PS1='\h:\w\$ '
-cat /etc/motd

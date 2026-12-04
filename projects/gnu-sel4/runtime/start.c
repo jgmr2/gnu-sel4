@@ -10,6 +10,13 @@
 #include <elf.h>
 #include <sel4posix/procmem.h>
 
+/* musl lacks __cxa_thread_atexit_impl; provide a no-op stub for C++ thread_local destructors */
+int __cxa_thread_atexit_impl(void (*dtor)(void *), void *obj, void *dso)
+{
+    (void)dtor; (void)obj; (void)dso;
+    return 0;
+}
+
 #ifdef __wasm__
 /* The browser port: 32-bit words in the startup block; clang names main by its parameters on
  * wasm32 (main(void): __main_void, main(argc, argv): __main_argc_argv, with envp: main) */

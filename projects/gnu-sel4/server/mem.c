@@ -194,7 +194,8 @@ static void frame_put(uint32_t x)
 
 static struct slot {
     bool made;
-    seL4_CPtr tcb, vspace, cnode, ntfn;
+    int leader_slot;                    /* -1 = process leader; >= 0 = thread sharing leader's vspace */
+    seL4_CPtr tcb, vspace, cnode, ntfn, fault_ep;
     uint32_t *dir[1024];                /* vaddr >> 22 -> leaf; leaf[(vaddr >> 12) & 1023] = frame */
     uint32_t npages;                    /* the process's pages (excluding the shared and IPC buffers) */
 } slots[PROC_SLOTS];
@@ -208,6 +209,7 @@ uintptr_t proc_win(int s, uintptr_t vaddr)
 
 seL4_CPtr slot_tcb(int s) { return slots[s].tcb; }
 void slot_signal(int s) { seL4_Signal(slots[s].ntfn); }
+void slot_drain(int s) { seL4_Word b; seL4_Poll(slots[s].ntfn, &b); }
 void slot_suspend(int s) { seL4_TCB_Suspend(slots[s].tcb); }
 void slot_resume(int s) { seL4_TCB_Resume(slots[s].tcb); }
 void slot_halt(int s) { seL4_TCB_Suspend(slots[s].tcb); }
@@ -227,7 +229,7 @@ static uint32_t *leaf(struct slot *sl, uintptr_t v, bool create)
     return *d;
 }
 
-static bool keep(uintptr_t v) { return v >= PROC_BUF_BASE && v < PROC_IPCBUF + 4096; }
+static bool keep(uintptr_t v) { return v >= PROC_BUF_BASE && v < 0x39000000UL; }
 
 /* ---------------- shared memory (memfd) ----------------
  *
@@ -462,10 +464,10 @@ static bool page(int s, uintptr_t v, bool zero)
 }
 
 /* The first len bytes of slot s's shared buffer exist (for a call that fills them) */
-bool mem_buf_ensure(int s, size_t len)
+bool mem_buf_ensure(int s, uintptr_t buf_base, size_t len)
 {
     if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
-    return len <= 0x10000 || mem_ensure(s, PROC_BUF_BASE + 0x10000, len - 0x10000);
+    return len <= 0x10000 || mem_ensure(s, buf_base + 0x10000, len - 0x10000);
 }
 
 bool mem_ensure(int s, uintptr_t vaddr, size_t len)
@@ -633,43 +635,94 @@ void mem_sync_code(int s, uintptr_t v)
 /* Page fault of the process in slot s: if it falls in a region, the page is created */
 bool mem_fault(int s, uintptr_t addr)
 {
+    int ms = slots[s].leader_slot >= 0 ? slots[s].leader_slot : s;
     bool ok = (addr >= PROC_IMG_BASE && addr < PROC_IMG_BASE + PROC_IMG_SIZE) ||
               (addr >= PROC_HEAP_BASE && addr < PROC_HEAP_BASE + PROC_HEAP_SIZE) ||
               (addr >= PROC_STACK_BASE && addr < PROC_STACK_BASE + PROC_STACK_SIZE) ||
               (addr >= PROC_MMAP_BASE && addr < PROC_MMAP_BASE + PROC_MMAP_SIZE) ||
-              (addr >= PROC_BUF_BASE && addr < PROC_BUF_BASE + POSIX_BUF_SIZE);   /* the shared buffer past 64 KiB */
-    return ok && page(s, addr, true);
+              (addr >= PROC_BUF_BASE && addr < PROC_BUF_BASE + POSIX_BUF_SIZE) ||
+              (slots[s].leader_slot >= 0 && addr >= THREAD_BUF_BASE(s) && addr < THREAD_BUF_BASE(s) + POSIX_BUF_SIZE);
+    return ok && page(ms, addr, true);
 }
 
 /* Creates the slot's objects the first time it is used */
 bool slot_make(int s)
 {
     struct slot *sl = &slots[s];
-    if (sl->made) return true;
+    if (sl->made) {
+        if (sl->leader_slot >= 0) {
+            sl->leader_slot = -1;
+            uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
+            if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
+                                  seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
+                seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf)))
+                return false;
+        }
+        return true;
+    }
+    sl->leader_slot = -1;
     sl->tcb = make(seL4_TCBObject, 0);
     sl->vspace = make(ARCH_VSPACE_OBJECT, 0);
     sl->cnode = make(seL4_CapTableObject, PROC_CNODE_BITS);
     sl->ntfn = make(seL4_NotificationObject, 0);
-    seL4_CPtr fault_ep = cslots(1);
-    if (!sl->tcb || !sl->vspace || !sl->cnode || !sl->ntfn || !fault_ep) return false;
+    sl->fault_ep = cslots(1);
+    if (!sl->tcb || !sl->vspace || !sl->cnode || !sl->ntfn || !sl->fault_ep) return false;
     seL4_CapRights_t call = seL4_CapRights_new(1, 0, 0, 1);       /* grant_reply + write */
     if (arch_asid_assign(ASID_POOL, sl->vspace) ||
-        seL4_CNode_Mint(CN(fault_ep), ROOT_CNODE, SRV_EP_SLOT, ROOT_DEPTH, call, BADGE_FAULT | s) ||
+        seL4_CNode_Mint(CN(sl->fault_ep), ROOT_CNODE, SRV_EP_SLOT, ROOT_DEPTH, call, BADGE_FAULT | s) ||
         seL4_CNode_Mint(sl->cnode, PROC_EP_CAP, PROC_CNODE_BITS, ROOT_CNODE, SRV_EP_SLOT, ROOT_DEPTH,
                         call, BADGE_PPC | s) ||
         seL4_CNode_Copy(sl->cnode, PROC_NTFN_CAP, PROC_CNODE_BITS, CN(sl->ntfn), seL4_AllRights))
         return false;
-    /* Shared and IPC buffers, for the slot's whole lifetime: the first 64 KiB of the shared one
-     * now; the rest of it as calls need it (mem_buf_ensure: most never move more) */
     if (!mem_ensure(s, PROC_BUF_BASE, 0x10000) || !mem_ensure(s, PROC_IPCBUF, 4096)) return false;
     uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
-    if (seL4_TCB_SetSpace(sl->tcb, fault_ep, sl->cnode,
+    if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
                           seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
         seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf)) ||
-        seL4_TCB_SetSchedParams(sl->tcb, SELF_TCB, 0, PROC_PRIO_NORMAL, SCHED_POOL(s), fault_ep))
+        seL4_TCB_SetSchedParams(sl->tcb, SELF_TCB, 0, PROC_PRIO_NORMAL, SCHED_POOL(s), sl->fault_ep))
         return false;
     sl->made = true;
     return true;
+}
+
+bool slot_make_thread(int ts, int leader_slot)
+{
+    if (!slot_make(ts)) return false;
+    struct slot *sl = &slots[ts];
+    struct slot *ldr = &slots[leader_slot];
+    uintptr_t buf = THREAD_BUF_BASE(ts), ipc = THREAD_IPCBUF(ts);
+    if (!mem_ensure(leader_slot, buf, 0x10000) || !mem_ensure(leader_slot, ipc, 4096))
+        return false;
+    uint32_t ipcbuf = ldr->dir[ipc >> 22][(ipc >> 12) & 1023];
+    if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
+                          seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], ldr->vspace, 0) ||
+        seL4_TCB_SetIPCBuffer(sl->tcb, ipc, CAP_PTR(ipcbuf)))
+        return false;
+    sl->leader_slot = leader_slot;
+    return true;
+}
+
+void mem_thread_free(int ts, int leader_slot)
+{
+    uintptr_t buf = THREAD_BUF_BASE(ts), ipc = THREAD_IPCBUF(ts);
+    struct slot *ldr = &slots[leader_slot];
+    for (uintptr_t v = buf; v < ipc + 4096; v += 4096) {
+        uint32_t *l = ldr->dir[v >> 22];
+        if (!l) continue;
+        uint32_t x = l[(v >> 12) & 1023];
+        if (!x) continue;
+        l[(v >> 12) & 1023] = 0;
+        arch_page_unmap(CAP_PTR(x) + 1);
+        map_frame(CAP_PTR(x) + 1, SELF_VSPACE, (uintptr_t)dptr(x), seL4_ReadWrite);
+        frame_put(x);
+        mem_pages_used--;
+    }
+    struct slot *sl = &slots[ts];
+    sl->leader_slot = -1;
+    uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
+    seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
+                      seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0);
+    seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf));
 }
 
 /* Process memory: total and free (unused or returned), in bytes */
@@ -679,6 +732,25 @@ uint64_t mem_free(void) { return SRV_POOL_BYTES - ut_used + (uint64_t)nfree * 40
 void mem_init(void)
 {
     if (!new_cnode()) tty_puts("[mem] ERROR: could not create the first CNode\n");
+}
+
+uint32_t mem_kframe_alloc(void)
+{
+    bool rec = false;
+    uint32_t x = frame_get(&rec);
+    if (!x) return 0;
+    if (rec) memset(dptr(x), 0, 4096);
+    mem_pages_used++;
+    return x;
+}
+
+void *mem_kframe_ptr(uint32_t frame) { return dptr(frame); }
+
+void mem_kframe_free(uint32_t frame)
+{
+    if (!frame) return;
+    frame_put(frame);
+    mem_pages_used--;
 }
 
 /* /proc/<pid>/maps: runs of existing pages, by region */

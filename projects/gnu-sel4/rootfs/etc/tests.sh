@@ -82,6 +82,9 @@ check() {          # check <name> <command...>; output lines starting with "INFO
 }
 
 check proctest    proctest
+check threadtest  threadtest
+check mmaptest    mmaptest
+check cpptest     cpptest
 check phase1test  phase1test
 check ptytest     ptytest
 check jobtest     jobtest
@@ -169,7 +172,8 @@ check resolv      sh -c 'case "$(cat /etc/resolv.conf)" in *"nameserver 10.0.2.3
 check nc          sh -c '(nc -l 7007 >/tmp/nc.out &) ; sleep 1; echo "hello nc" | nc 127.0.0.1 7007; sleep 1; test "$(cat /tmp/nc.out)" = "hello nc"'
 check ssh-key     sh -c 'rm -f /tmp/k && dropbearkey -t ed25519 -f /tmp/k >/dev/null && ssh -V 2>&1 | head -1 | test -n "$(cat)"'
 [ -n "$LIVE" ] ||   # live on real hardware: no network card driver yet
-check net-static  sh -c 'netcfg static 10.0.2.40/24 gateway 10.0.2.2 dns 10.0.2.3 && case "$(netcfg)" in *static*10.0.2.40/24*) ;; *) netcfg; exit 1;; esac && nettest >/dev/null'
+case $mode in *" no-net "*) NETTEST_CMD="nettest local" ;; *) NETTEST_CMD="nettest" ;; esac
+check net-static  sh -c "netcfg static 10.0.2.40/24 gateway 10.0.2.2 dns 10.0.2.3 && case \"\$(netcfg)\" in *static*10.0.2.40/24*) ;; *) netcfg; exit 1;; esac && $NETTEST_CMD >/dev/null"
 [ -n "$LIVE" ] ||   # live on real hardware: no network card driver yet
 check net-dhcp    sh -c 'netcfg dhcp && sleep 1 && case "$(netcfg)" in *bound*) ;; *) netcfg; exit 1;; esac'
 check fsck-boot   sh -c 'cat /run/fsck-boot.log; read -r w r </run/fsck-boot.log && [ "$r" -le 3 ] &&
@@ -187,41 +191,16 @@ check sshd        sh -c 'rm -f /tmp/k && dropbearkey -t ed25519 -f /tmp/k >/dev/
                          i=0; until s6-svstat -o up /run/service/sshd 2>/dev/null | grep -q true || [ $i -gt 50 ]; do sleep 0.1; i=$((i+1)); done
                          out=$(timeout 30 ssh -y -i /tmp/k root@127.0.0.1 "echo hello-\$((6*7)); id -u" </dev/null 2>&1)
                          echo "$out" | grep -q "^hello-42" && echo "$out" | grep -qx 0 || { echo "$out" | tail -5; exit 1; }'
-check s6          sh -c 'svstat() { s6-svstat -p /run/service/9pd; }; i=0; while [ "$(svstat)" -le 0 ] 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+check s6          sh -c 'svstat() { s6-svstat -p /run/service/sshd; }; i=0; while [ "$(svstat)" -le 0 ] 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
                          p1=$(svstat); kill "$p1"; i=0; while { p2=$(svstat); [ "$p2" = "$p1" ] || [ "$p2" -le 0 ]; } && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
-                         echo "9pd: $p1 -> $p2"; [ "$p1" -gt 0 ] && [ "$p2" -gt 0 ] && [ "$p1" != "$p2" ] || exit 1
-                         s6-svc -wd -T 5000 -d /run/service/9pd && [ "$(svstat)" = -1 ] && s6-svc -wu -T 5000 -u /run/service/9pd && [ "$(svstat)" -gt 0 ]'
-check s6-rc       sh -c 'cat /tmp/s6-rc.log; grep -v "^$" /tmp/s6-svscan.log | tail -15; up=$(s6-rc -a list | sort | xargs echo); echo "up: $up"; case " $up " in *" 9pd "*) ;; *) exit 1;; esac
+                         echo "sshd: $p1 -> $p2"; [ "$p1" -gt 0 ] && [ "$p2" -gt 0 ] && [ "$p1" != "$p2" ] || exit 1
+                         s6-svc -wd -T 5000 -d /run/service/sshd && [ "$(svstat)" = -1 ] && s6-svc -wu -T 5000 -u /run/service/sshd && [ "$(svstat)" -gt 0 ]'
+check s6-rc       sh -c 'cat /tmp/s6-rc.log; grep -v "^$" /tmp/s6-svscan.log | tail -15; up=$(s6-rc -a list | sort | xargs echo); echo "up: $up"; case " $up " in *" sshd "*) ;; *) exit 1;; esac
                          case " $up " in *" net "*) ;; *) exit 1;; esac
-                         s6-rc -d change 9pd && [ "$(s6-svstat -p /run/service/9pd)" = -1 ] && s6-rc -u change 9pd && [ "$(s6-svstat -p /run/service/9pd)" -gt 0 ]'
-check s6-user     sh -c 'out=$(printf "s6-rc -a list | grep -qx 9pd && echo LIST-OK\ns6-rc -d change 9pd 2>/dev/null || echo RC-DENIED\ns6-svc -d /run/service/9pd 2>/dev/null || echo SVC-DENIED\nexit\n" | login -f user 2>&1)
-                         echo "$out" | grep -E "OK|DENIED"; [ "$(s6-svstat -p /run/service/9pd)" -gt 0 ] || { echo "user stopped 9pd"; exit 1; }
+                         s6-rc -d change sshd && [ "$(s6-svstat -p /run/service/sshd)" = -1 ] && s6-rc -u change sshd && [ "$(s6-svstat -p /run/service/sshd)" -gt 0 ]'
+check s6-user     sh -c 'out=$(printf "s6-rc -a list | grep -qx sshd && echo LIST-OK\ns6-rc -d change sshd 2>/dev/null || echo RC-DENIED\ns6-svc -d /run/service/sshd 2>/dev/null || echo SVC-DENIED\nexit\n" | login -f user 2>&1)
+                         echo "$out" | grep -E "OK|DENIED"; [ "$(s6-svstat -p /run/service/sshd)" -gt 0 ] || { echo "user stopped sshd"; exit 1; }
                          for w in LIST-OK RC-DENIED SVC-DENIED; do echo "$out" | grep -q $w || exit 1; done'
-[ -e /dev/linux ] && VM=1 || { VM=; say "(no Linux VM in this build: vm-bounds and linux-vm skipped)"; }
-[ -z "$VM" ] ||
-check vm-bounds   sh -c 'linux sh -c "i=0; until [ -e /mnt/sel4/etc/passwd ] || [ \$i -gt 100 ]; do sleep 0.2; i=\$((i+1)); done"
-                         out=$(printf "linux id -u </dev/null\nlinux sh -c \"cat /mnt/sel4/etc/shadow >/dev/null 2>&1 && echo SHADOW-READ; echo SHADOW-TRIED\" </dev/null\nlinux sh -c \"echo x > /mnt/sel4/tmp/vm-user-file\" </dev/null\nexit\n" | login -f user 2>&1)
-                         echo "$out" | grep -qx 1000 || { echo "the VM command did not run as uid 1000: $out"; exit 1; }
-                         echo "$out" | grep -q SHADOW-TRIED || { echo "the shadow check did not run: $out"; exit 1; }
-                         echo "$out" | grep -q SHADOW-READ && { echo "user read /etc/shadow through the VM"; exit 1; }
-                         [ "$(stat -c %u /tmp/vm-user-file 2>&1)" = 1000 ] || { echo "a file the VM user created is not owned by 1000"; exit 1; }
-                         rm -f /tmp/vm-user-file
-                         [ "$(linux id -u)" = 0 ] || exit 1
-                         linux sh -c "cat /mnt/sel4/etc/shadow" </dev/null >/dev/null 2>&1 && { echo "the VM root read /etc/shadow (no squashing)"; exit 1; }
-                         true'
-[ -z "$VM" ] ||
-check linux-vm    sh -c 'test "$(linux echo hello from the VM)" = "hello from the VM" && linux sh -c "exit 3"; test $? = 3'
-# The VM's system is on its own disk (Alpine and Docker, installed there with apk; the tests' copy
-# is seeded with them) and Docker answers
-[ -z "$VM" ] ||
-check vm-docker   sh -c 'linux sh -c "grep -q \" / ext4 \" /proc/mounts" || { echo "the VM does not run from its disk: $(linux cat /proc/mounts)"; exit 1; }
-                         i=0; until v=$(linux docker info --format "{{.ServerVersion}} {{.Driver}}" 2>/dev/null) && [ -n "$v" ]; do
-                             sleep 0.5; i=$((i+1)); [ $i -le 60 ] || { echo "dockerd does not answer: $(linux tail -5 /var/log/dockerd.log)"; exit 1; }; done
-                         echo "INFO docker $v"
-                         case "$v" in *overlay2*) ;; *) echo "storage driver: $v"; exit 1;; esac
-                         linux test -d /var/lib/docker/overlay2 || { echo "no /var/lib/docker/overlay2"; exit 1; }
-                         out=$(printf "docker info --format DOCKER-AS-USER-OK </dev/null\nexit\n" | login -f user 2>&1)
-                         echo "$out" | grep -q DOCKER-AS-USER-OK || { echo "a user cannot use docker (the docker group, gid 999): $(echo "$out" | tail -2)"; exit 1; }'
 case $mode in *" slow "*)
 TEST_TIMEOUT=300
 check bigdisk     sh -c 'before=$(df -k / | tail -1 | xargs echo | cut -d" " -f4); echo "free: $before KiB"
@@ -256,22 +235,12 @@ if [ -n "$LIVE" ]; then
     say "8 MiB written to the RAM file system: $(ms cp /tmp/hw.src /tmp/hw.dst) ms"
     say "8 MiB read back: $(ms cat /tmp/hw.dst) ms"
     rm -f /tmp/hw.src /tmp/hw.dst
-    say "Linux VM (VT-x on real hardware): first command after $(ms linux true) ms"
-    say "  $(linux uname -a </dev/null 2>&1 | head -1)"
-    linux sh -c 'grep -m1 "model name" /proc/cpuinfo; grep -c ^processor /proc/cpuinfo; free -m | head -2' </dev/null 2>&1 | \
-        while IFS= read -r l; do say "  vm: $l"; done
-    say "  10 x a VM command: $(ms sh -c 'i=0; while [ $i -lt 10 ]; do linux true </dev/null; i=$((i+1)); done') ms"
-    say "  4 MiB VM -> native: $(ms sh -c 'linux head -c 4194304 /dev/zero </dev/null | wc -c') ms"
-    say "  docker: $(linux docker version --format '{{.Server.Version}}' </dev/null 2>&1 | head -1)"
     say "== /proc/perf (count, cycles) =="
     grep -E '^(tsc_hz|sys\.(fork|execve|exit_group|read|write|openat)|mem\.|ext2\.(cache|disk|op\.read|op\.write))' /proc/perf | \
         while IFS= read -r l; do say "  $l"; done
     say "== END =="
     sync
-    printf '\n%s\n' "Tests finished: $failures failures, $total tests. Press Enter to see the log as QR codes."
-    read -r _ </dev/console
-    qrlog $RESULTS </dev/console
-    printf '%s\n' "The log is in $RESULTS (qrlog $RESULTS shows it again). Log in as user (you choose its password)."
+    printf '\n%s\n' "Tests finished: $failures failures, $total tests. Log in $RESULTS."
     exit 0
 fi
 

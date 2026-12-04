@@ -69,7 +69,7 @@ extern uintptr_t fs_buf, net_buf;
 
 /* ---------------- descriptors ---------------- */
 
-enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_LINUX, OF_SOCKET,
+enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_SOCKET,
        OF_PROCDIR, OF_PROCFILE,        /* /proc (procfs.c): identified by its path */
        OF_EVENTFD, OF_TIMERFD,         /* counters and timers that are read like files */
        OF_SIGNALFD,                    /* signalfd: signals as a readable fd */
@@ -81,8 +81,13 @@ enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_LINUX
        OF_ZERO,                        /* /dev/zero */
        OF_BLK,                         /* /dev/root: the ext2 partition, raw (e2fsprogs) */
        OF_PTM,                         /* a pseudo-terminal's master side (/dev/ptmx); ino = tty */
-       OF_FB,                          /* /dev/fb0: framebuffer (fbdev.c) */
-       OF_INPUT };                     /* /dev/input/event0..1: evdev (fbdev.c) */
+       OF_TMPDIR, OF_TMPFILE };        /* /ram in RAM (tmpfs.c) */
+
+/* Is the path under /ram? */
+static inline bool is_tmpfs(const char *abs)
+{
+    return !strncmp(abs, "/ram", 4) && (abs[4] == 0 || abs[4] == '/');
+}
 
 /* Is the path under /proc? */
 static inline bool is_proc(const char *abs)
@@ -195,15 +200,6 @@ long evfd_write(struct ofile *f, size_t len);
 long sfd_new(long ufd, uint64_t mask, long flags);
 long sfd_read(struct ofile *f, size_t len);
 bool sfd_signal(int pid, int sig);
-long fbdev_mmap_id(struct ofile *f);
-void fbdev_flush(struct ofile *f);
-void fbdev_close(struct ofile *f);
-long fbdev_read(struct ofile *f, size_t len, uint64_t off, bool update_off);
-long fbdev_write(struct ofile *f, size_t len, uint64_t off, bool update_off);
-long fbdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
-long evdev_read(struct ofile *f, struct proc *p, size_t len);
-short evdev_poll(struct ofile *f, struct proc *p, short events);
-long evdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
 long fd_close(long fd);
 long fifo_open(uint32_t ino, uint32_t flags, const char *abs);
 long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3);
@@ -238,3 +234,27 @@ void sock_addr_out(void);
 void tfd_update(struct tfd *t, uint64_t now);
 void usock_free(int i);
 void usock_wake(struct usock *u);
+
+/* tmpfs.c: /tmp in RAM */
+void tmpfs_init(void);
+long tmpfs_open(const char *abs, uint32_t flags, uint32_t mode, uint32_t *ino_out, bool *is_dir);
+void tmpfs_close(uint32_t ino);
+long tmpfs_read(uint32_t ino, uint64_t off, void *dst, size_t len);
+long tmpfs_write(uint32_t ino, uint64_t off, const void *src, size_t len);
+uint64_t tmpfs_size(uint32_t ino);
+long tmpfs_truncate(uint32_t ino, uint64_t size);
+long tmpfs_truncate_path(const char *abs, uint64_t size);
+void tmpfs_stat_ino(uint32_t ino, void *kstat);
+long tmpfs_stat(const char *abs, bool follow, void *kstat);
+long tmpfs_getdents(uint32_t ino, uint64_t *pos, char *dst, size_t len);
+long tmpfs_mkdir(const char *abs, uint32_t mode);
+long tmpfs_unlink(const char *abs, bool rmdir);
+long tmpfs_symlink(const char *target, const char *abs);
+long tmpfs_readlink(const char *abs, char *dst, size_t max);
+long tmpfs_access(const char *abs, int want);
+long tmpfs_rename(const char *from, const char *to);
+long tmpfs_chmod_ino(uint32_t ino, uint32_t mode);
+long tmpfs_chmod(const char *abs, uint32_t mode);
+long tmpfs_chown_ino(uint32_t ino, uint32_t uid, uint32_t gid);
+long tmpfs_chown(const char *abs, bool follow, uint32_t uid, uint32_t gid);
+long tmpfs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size);

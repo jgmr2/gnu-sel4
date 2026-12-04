@@ -11,3 +11,18 @@
 {"ts": "2026-12-02T20:45:01.096949+00:00", "prompt": "Clean unused AI files and run ARM64 testall + network/9pd verification", "scope": "local"}
 {"ts": "2026-12-02T20:49:14.439195+00:00", "prompt": "Update TODO.md and README.md with current ARM64 state", "scope": "local"}
 {"ts": "2026-12-02T21:17:56.607422+00:00", "prompt": "Build latitude7390 live ISO with photo-friendly diagnostics and Wayland parity", "scope": "local"}
+{"ts": "2026-12-04T05:06:57.995890+00:00", "phase": "post", "prompt": "Upgrade context indexer"}
+{"ts": "2026-12-04T05:27:41.433515+00:00", "phase": "post", "prompt": "Cloud-Dev Phase 1 cleanup and x86_64 verification"}
+{"ts": "2026-12-04T05:37:45.318995+00:00", "phase": "pre", "prompt": "Optimize binary sizes with gc-sections, strip, and release check"}
+{"ts": "2026-12-04T05:50:34.228656+00:00", "phase": "post", "prompt": "Size optimization build completed"}
+{"ts": "2026-12-04T06:00:13.501618+00:00", "phase": "pre", "prompt": "Hito 0: verify Cloud-Dev tests and measure RELEASE=1 image"}
+{"ts": "2026-12-04T06:01:53.518501+00:00", "phase": "post", "prompt": "Hito 0 completed"}
+{"ts": "2026-12-04T06:03:20.812944+00:00", "phase": "pre", "prompt": "Hito 1: design pthreads (clone, futex, TLS, threadtest)"}
+{"ts": "2026-12-04T06:27:03.188750+00:00", "phase": "post", "prompt": "Hito 1 completed: pthreads (clone, futex, TLS, threadtest)"}
+{"ts": "2026-12-04T06:31:30.849052+00:00", "phase": "pre", "prompt": "Hito 2: mmap of files (MAP_PRIVATE) and tmpfs in RAM"}
+{"ts": "2026-12-04T06:36:31.444262+00:00", "phase": "post", "prompt": "Hito 2 completed: file mmap (MAP_PRIVATE) and tmpfs (/ram)"}
+{"ts": "2026-12-04T06:40:50.468132+00:00", "phase": "pre", "prompt": "Hito 3: inspect LLVM/C++ sources and prepare libcxx/clang"}
+{"ts": "2026-12-04T06:49:05.707486+00:00", "phase": "post", "prompt": "Hito 3a completed: libunwind, libc++abi, libc++, sel4-c++, cpptest"}
+{"ts": "2026-12-04T06:52:25.430237+00:00", "phase": "pre", "prompt": "Hito 3b: build host tblgen and cross-compile native clang + lld"}
+{"ts": "2026-12-04T08:10:26.122472+00:00", "phase": "post", "prompt": "Hito 3b completed: native clang + lld on GNU/seL4"}
+{"ts": "2026-12-04T17:02:42.638315+00:00", "phase": "post", "prompt": "Hito 4 completed: PROFILE=cloud (<10 MB) + GRUB2 cloud.img + GCP tarball"}

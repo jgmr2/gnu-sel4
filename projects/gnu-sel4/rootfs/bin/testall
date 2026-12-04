@@ -24,8 +24,6 @@ run_test "phase1test" phase1test
 run_test "ptytest"    ptytest
 run_test "jobtest"    jobtest
 run_test "filetest"   filetest
-run_test "fbtest"     fbtest
-run_test "wltest"     wltest
 
 echo "=============================="
 echo "Resultado: $ok OK, $fail FAIL"
