@@ -30,3 +30,4 @@
 {"ts": "2026-12-04T17:53:13.564318+00:00", "phase": "post", "prompt": "Nivel 1 completed: BLK_REQ_FLUSH in fs_ext2 + RO_ROOT=1 immutable root option"}
 {"ts": "2026-12-04T18:03:16.966619+00:00", "phase": "post", "prompt": "Nivel 2 completed: zero-copy POSIX_SYS_VFORK for posix_spawn and clang"}
 {"ts": "2026-12-04T18:29:43.586205+00:00", "phase": "post", "prompt": "Nivel 3 completed: native Capsicum/unveil capabilities and MCS/RAM reservations"}
+{"ts": "2026-12-04T18:38:20.471715+00:00", "phase": "post", "prompt": "Nivel 4 completed: zero-user-copy sendfile from fs_cache/tmpfs to netstack"}

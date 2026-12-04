@@ -1252,7 +1252,7 @@ bool vfs_handles(long nr)
     case __NR_signalfd: case __NR_signalfd4:
     case __NR_timerfd_settime: case __NR_timerfd_gettime:
     case __NR_epoll_create: case __NR_epoll_create1:
-    case __NR_memfd_create: case __NR_mmap: case __NR_flock:
+    case __NR_memfd_create: case __NR_mmap: case __NR_flock: case __NR_sendfile:
         return true;
     }
     return false;
@@ -1421,6 +1421,58 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         return mem_shm_map(cur->mem_slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */
     case __NR_flock:                                   /* file locks: a single user, accepted */
         return fd_get(a1) ? 0 : -EBADF;
+    case __NR_sendfile: {
+        struct ofile *out_f = fd_get(a1), *in_f = fd_get(a2);
+        if (!out_f || !in_f) return -EBADF;
+        if ((in_f->flags & O_ACCMODE) == O_WRONLY || (out_f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
+        if (in_f->type != OF_FILE && in_f->type != OF_TMPFILE) return -EINVAL;
+        size_t want = (size_t)a4;
+        int64_t pos = a5 ? a3 : (int64_t)in_f->off;
+        if (pos < 0) return -EINVAL;
+        size_t total = 0;
+        while (total < want) {
+            size_t chunk = want - total;
+            if (out_f->type == OF_SOCKET && chunk > NET_DATA_MAX) chunk = NET_DATA_MAX;
+            if (chunk > POSIX_BUF_SIZE) chunk = POSIX_BUF_SIZE;
+            long r = 0, w = 0;
+            if (out_f->type == OF_SOCKET && in_f->type == OF_FILE && fs_cache) {
+                r = fs_call(FS_OP_READ_REF, in_f->ino, (uint64_t)pos, chunk);
+                if (r <= 0) { if (r < 0 && total == 0) return r; break; }
+                uint32_t n = microkit_mr_get(1), off_b = 0;
+                const struct fs_seg *sg = (const struct fs_seg *)fs_buf;
+                for (uint32_t i = 0; i < n; i++) {
+                    if (sg[i].at == FS_SEG_HOLE) memset((void *)(net_buf + off_b), 0, sg[i].len);
+                    else memcpy((void *)(net_buf + off_b), (const void *)(fs_cache + sg[i].at), sg[i].len);
+                    off_b += sg[i].len;
+                }
+                w = sock_send_netbuf(out_f, (size_t)r);
+            } else if (out_f->type == OF_SOCKET && in_f->type == OF_TMPFILE) {
+                r = tmpfs_read(in_f->ino, (uint64_t)pos, (void *)net_buf, chunk);
+                if (r <= 0) { if (r < 0 && total == 0) return r; break; }
+                w = sock_send_netbuf(out_f, (size_t)r);
+            } else {
+                r = in_f->type == OF_TMPFILE
+                    ? tmpfs_read(in_f->ino, (uint64_t)pos, (void *)client_buf, chunk)
+                    : fs_call(FS_OP_READ, in_f->ino, (uint64_t)pos, chunk);
+                if (r <= 0) { if (r < 0 && total == 0) return r; break; }
+                if (r > 0 && in_f->type == OF_FILE) memcpy((void *)client_buf, (void *)fs_buf, (size_t)r);
+                if (out_f->type == OF_SOCKET) w = sock_send(out_f, (size_t)r, 0, 0);
+                else if (out_f->type == OF_PIPE_W) w = pipe_write(out_f, (size_t)r);
+                else if (out_f->type == OF_TMPFILE) { w = tmpfs_write(out_f->ino, out_f->off, (const void *)client_buf, (size_t)r); if (w > 0) out_f->off += w; }
+                else return -EINVAL;
+            }
+            if (w <= 0) {
+                if (total > 0) break;
+                return w;
+            }
+            pos += w;
+            total += (size_t)w;
+            if ((size_t)w < chunk) break;
+        }
+        if (!a5) in_f->off = (uint64_t)pos;
+        else microkit_mr_set(1, pos);
+        return (long)total;
+    }
     case __NR_eventfd:         return evfd_new(a1, 0);
     case __NR_eventfd2:        return evfd_new(a1, a2);
     case __NR_signalfd:        return sfd_new(a1, a2, 0);

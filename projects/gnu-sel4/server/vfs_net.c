@@ -181,6 +181,14 @@ long sock_send(struct ofile *f, size_t len, long flags, long alen)
     return sock_wait(f, r, flags);
 }
 
+long sock_send_netbuf(struct ofile *f, size_t len)
+{
+    if (len > NET_DATA_MAX) len = NET_DATA_MAX;
+    long r = net_call(NET_OP_SEND, f->ino, len, 0, 0);
+    if (r == -EPIPE) proc_signal(cur, SIGPIPE);
+    return sock_wait(f, r, 0);
+}
+
 /* recv/recvfrom/read: data at the start of the buffer; source address at NET_ADDR_OFF (MR1) */
 long sock_recv(struct ofile *f, size_t len, long flags)
 {

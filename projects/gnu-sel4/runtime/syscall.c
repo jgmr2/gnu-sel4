@@ -1571,6 +1571,12 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
     case SYS_fstatfs:        return copy_out(server_call(n, a1, 0, 0, 0, 0, 0), (void *)a2, K_STATFS_SIZE);
     case SYS_uname:          return copy_out(server_call(n, 0, 0, 0, 0, 0, 0), (void *)a1, 390);
     case SYS_ioctl:          return sys_ioctl(a1, a2, (void *)a3);
+    case SYS_sendfile: {
+        int64_t off = a3 ? *(int64_t *)a3 : 0;
+        long r = server_call_blocking5(n, a1, a2, off, (long)a4, a3 != 0);
+        if (r >= 0 && a3) *(int64_t *)a3 = server_result(1);
+        return r;
+    }
     case POSIX_SYS_CAP:
         if (a1 == 1) return PATH_CALL(a2, n, a1, 0, a3, a4, 0, 0);
         return server_call(n, a1, a2, a3, a4, a5, a6);

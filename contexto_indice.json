@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T18:30:06.260297+00:00",
+  "generated_at": "2026-12-04T18:38:37.131593+00:00",
   "phase": "post",
   "rules": {
     "max_lines_per_file": 500,
@@ -10,7 +10,7 @@
       },
       {
         "path": "projects/gnu-sel4/runtime/syscall.c",
-        "lines": 1582
+        "lines": 1588
       },
       {
         "path": "projects/gnu-sel4/server/mem.c",
@@ -26,7 +26,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/vfs.c",
-        "lines": 1620
+        "lines": 1672
       }
     ]
   },
@@ -36,22 +36,15 @@
   },
   "git": {
     "branch": "cloud",
-    "last_commit": "f6d7bcb cloud: Nivel 1 (BLK_REQ_FLUSH + RO_ROOT) and Nivel 2 (zero-copy POSIX_SYS_VFORK) [skip ci]",
+    "last_commit": "e0f267f cloud: Nivel 3 (Capsicum/unveil capabilities and MCS/RAM reservations) [skip ci]",
     "changed_files": [
       "M contexto_indice.json",
-      " M projects/gnu-sel4/include/sel4posix/protocol.h",
-      " M projects/gnu-sel4/rootfs/etc/tests.sh",
       " M projects/gnu-sel4/runtime/syscall.c",
-      " M projects/gnu-sel4/server/posix_server.c",
-      " M projects/gnu-sel4/server/proc.c",
-      " M projects/gnu-sel4/server/server.h",
       " M projects/gnu-sel4/server/vfs.c",
-      " M projects/gnu-sel4/system.mk",
+      " M projects/gnu-sel4/server/vfs.h",
+      " M projects/gnu-sel4/server/vfs_net.c",
       " M tools/indexer_state.json",
-      " M tools/prompts_log.jsonl",
-      "?? projects/gnu-sel4/apps/captest/",
-      "?? projects/gnu-sel4/include/sel4posix/cap.h",
-      "?? projects/gnu-sel4/server/cap.c"
+      " M tools/prompts_log.jsonl"
     ]
   },
   "build": {
@@ -63,10 +56,9 @@
   "tests": {
     "status": "ok",
     "summary": [
-      "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
       "PASS: 46 tests, 0 failures (29 s)"
     ],
-    "updated_at": "2026-12-04T18:29:43.587397+00:00"
+    "updated_at": "2026-12-04T18:38:20.472444+00:00"
   },
   "dependencies": {
     "projects/gnu-sel4/apps/asynctest/asynctest.c": [
@@ -651,11 +643,6 @@
   },
   "recent_prompts": [
     {
-      "ts": "2026-12-04T06:00:13.501618+00:00",
-      "phase": "pre",
-      "prompt": "Hito 0: verify Cloud-Dev tests and measure RELEASE=1 image"
-    },
-    {
       "ts": "2026-12-04T06:01:53.518501+00:00",
       "phase": "post",
       "prompt": "Hito 0 completed"
@@ -724,6 +711,11 @@
       "ts": "2026-12-04T18:29:43.586205+00:00",
       "phase": "post",
       "prompt": "Nivel 3 completed: native Capsicum/unveil capabilities and MCS/RAM reservations"
+    },
+    {
+      "ts": "2026-12-04T18:38:20.471715+00:00",
+      "phase": "post",
+      "prompt": "Nivel 4 completed: zero-user-copy sendfile from fs_cache/tmpfs to netstack"
     }
   ],
   "files": [
@@ -2340,9 +2332,9 @@
     },
     {
       "path": "projects/gnu-sel4/runtime/syscall.c",
-      "lines": 1582,
+      "lines": 1588,
       "over_500": true,
-      "bytes": 64829,
+      "bytes": 65061,
       "functions": [
         "__attribute__",
         "void",
@@ -3136,9 +3128,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.c",
-      "lines": 1620,
+      "lines": 1672,
       "over_500": true,
-      "bytes": 65283,
+      "bytes": 68172,
       "functions": [
         "fd_get",
         "ofile_alloc",
@@ -3215,9 +3207,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.h",
-      "lines": 261,
+      "lines": 263,
       "over_500": false,
-      "bytes": 10010,
+      "bytes": 10088,
       "functions": [
         "is_tmpfs",
         "is_proc",
@@ -3251,6 +3243,7 @@
         "sock_connect",
         "sock_recv",
         "sock_send",
+        "sock_send_netbuf",
         "sock_socket",
         "tfd_new",
         "tfd_read",
@@ -3277,8 +3270,7 @@
         "tmpfs_read",
         "tmpfs_write",
         "tmpfs_size",
-        "tmpfs_truncate",
-        "tmpfs_truncate_path"
+        "tmpfs_truncate"
       ],
       "variables": [
         "usock"
@@ -3331,9 +3323,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs_net.c",
-      "lines": 239,
+      "lines": 247,
       "over_500": false,
-      "bytes": 8872,
+      "bytes": 9110,
       "functions": [
         "net_call",
         "microkit_mr_set",
@@ -3353,6 +3345,7 @@
         "sock_connect",
         "sock_accept",
         "sock_send",
+        "sock_send_netbuf",
         "sock_recv",
         "sock_poll",
         "sock_syscall"
