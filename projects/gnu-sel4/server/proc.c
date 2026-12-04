@@ -310,9 +310,11 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
             p->seg[p->nseg].filesz = ph[i].p_filesz;
             p->seg[p->nseg].memsz = ph[i].p_memsz;
             p->seg[p->nseg].off = ph[i].p_offset;
+            p->seg[p->nseg].flags = ph[i].p_flags;
             p->nseg++;
         }
         p->img_ino = ino;
+        text_cache_premap(slot, ino, eh.e_entry);
     }
     for (int i = 0; i < eh.e_phnum && !p->img_ino; i++) {     /* otherwise, all of it now */
         if (ph[i].p_type != PT_LOAD) continue;
@@ -1203,10 +1205,24 @@ static bool image_cluster(struct proc *p, uintptr_t addr)
     for (int i = 0; i < (int)(CLUSTER / 4096); i++) {
         uintptr_t v = c0 + (uintptr_t)i * 4096;
         if (mem_has_page(p->slot, v)) continue;
-        bool in = false;
-        for (int k = 0; k < p->nseg && !in; k++)
-            in = v + 4096 > p->seg[k].vaddr && v < p->seg[k].vaddr + p->seg[k].memsz;
+        bool in = false, ro = false, rw = false;
+        int ro_k = -1;
+        for (int k = 0; k < p->nseg; k++) {
+            if (v + 4096 > p->seg[k].vaddr && v < p->seg[k].vaddr + p->seg[k].memsz) {
+                in = true;
+                if (p->seg[k].flags & 2) rw = true;
+                else { ro = true; ro_k = k; }
+            }
+        }
         if (!in) continue;
+        if (ro && !rw && (p->seg[ro_k].flags & 1) &&
+            v >= p->seg[ro_k].vaddr && v + 4096 <= p->seg[ro_k].vaddr + p->seg[ro_k].filesz) {
+            uint64_t foff = p->seg[ro_k].off + (v - p->seg[ro_k].vaddr);
+            if (text_cache_fault(p->slot, p->img_ino, v, foff, 4096)) {
+                mem_sync_code(p->slot, v);
+                continue;
+            }
+        }
         if (!mem_copy_in(p->slot, v, NULL, 4096)) return false;
         fresh |= 1u << i;
     }
@@ -1234,6 +1250,7 @@ static bool image_cluster(struct proc *p, uintptr_t addr)
  * gets the rest of its pages now, so it never sees the new contents */
 void proc_image_release(uint32_t ino)
 {
+    text_cache_invalidate(ino);
     for (int i = 0; i < NPROC; i++) {
         struct proc *p = &procs[i];
         if (p->state != P_RUN || p->slot < 0 || p->img_ino != ino) continue;
