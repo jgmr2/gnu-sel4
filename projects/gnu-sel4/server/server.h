@@ -141,6 +141,14 @@ struct proc {
     uint64_t rlim[RLIM_NLIMITS_][2];
     bool over_budget;               /* its last page was refused by its budget */
 
+    /* native capabilities (Capsicum/unveil) and critical service reservations */
+    uint64_t cap_rights;
+    bool cap_unveiled, cap_locked;
+    int cap_nrules;
+    struct { char path[128]; uint8_t perms; } cap_rules[16];
+    uint64_t mem_reserve_pages;
+    bool prio_reserved;
+
     /* job control: stopped by SIGSTOP/SIGTSTP/SIGTTIN/SIGTTOU until SIGCONT (proc.c) */
     bool stopped;
     int stop_sig;
@@ -208,6 +216,14 @@ bool cred_may_signal(const struct proc *p, const struct proc *q);
 bool cred_handles(long nr);
 long cred_syscall(long nr, int64_t a1, int64_t a2, int64_t a3);
 
+/* cap.c: native capabilities (Capsicum/unveil) and resource reservations */
+bool cap_handles(long nr);
+void cap_init_proc(struct proc *p);
+void cap_fork(struct proc *to, const struct proc *from);
+long cap_check_syscall(struct proc *p, long nr, long a1);
+long cap_check_path(struct proc *p, const char *abs, unsigned need);
+long cap_syscall(long op, long a1, long a2, long a3);
+
 /* mem.c: slots and their memory, on demand */
 extern unsigned long mem_pages_used;
 void mem_init(void);
@@ -230,6 +246,7 @@ bool mem_copy_user(int s, uintptr_t v, const void *src, size_t n);
 void mem_sync_code(int s, uintptr_t v);
 bool mem_copy_from_user(int s, uintptr_t v, void *dst, size_t n);
 bool mem_has_page(int s, uintptr_t v);
+#define PROC_PRIO_RESERVED 105                 /* critical service reservation (below posix_server 150) */
 #define PROC_PRIO_NORMAL 100                   /* below posix_server (150), above the VM (90) */
 #define PROC_PRIO_LOW    95                    /* nice > 0 */
 void mem_slot_set_prio(int s, int prio);

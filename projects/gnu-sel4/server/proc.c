@@ -103,6 +103,7 @@ static struct proc *proc_alloc(void)
             p->pid = next_pid++;
             p->tgid = p->pid;
             p->slot = -1;
+            cap_init_proc(p);
             p->mem_slot = -1;
             p->buf_vaddr = PROC_BUF_BASE;
             p->fdt = p->fdt_storage;
@@ -186,6 +187,7 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
     char abs[FS_PATH_MAX];
     long r = vfs_normalize(p, path, abs);
     if (r) return r;
+    if ((r = cap_check_path(p, abs, 4 /* SEL4_UNVEIL_X */)) < 0) return r;
     uint32_t mode;
     uint64_t size;
     long ino = vfs_lookup(abs, true, &mode, &size);
@@ -463,6 +465,7 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
     memcpy(c->rlim, cur->rlim, sizeof c->rlim);
     c->nice = cur->nice;
     cred_copy(c, cur);
+    cap_fork(c, cur);
     memcpy(c->name, cur->name, sizeof c->name);
     memcpy(c->exe, cur->exe, sizeof c->exe);
     memcpy(c->cmdline, cur->cmdline, cur->cmdline_len);
@@ -549,6 +552,7 @@ static long sys_vfork(uintptr_t sp, uintptr_t entry, uintptr_t tls)
     memcpy(c->rlim, cur->rlim, sizeof c->rlim);
     c->nice = cur->nice;
     cred_copy(c, cur);
+    cap_fork(c, cur);
     memcpy(c->name, cur->name, sizeof c->name);
     memcpy(c->exe, cur->exe, sizeof c->exe);
     memcpy(c->cmdline, cur->cmdline, cur->cmdline_len);
@@ -605,6 +609,7 @@ static long sys_clone_thread(uint64_t flags, uintptr_t sp, uintptr_t ptid, uintp
     memcpy(t->rlim, ldr->rlim, sizeof t->rlim);
     t->nice = ldr->nice;
     cred_copy(t, ldr);
+    cap_fork(t, ldr);
     memcpy(t->name, ldr->name, sizeof t->name);
     if (flags & CLONE_CHILD_CLEARTID) t->clear_child_tid = ctid;
     if ((flags & CLONE_PARENT_SETTID) && ptid)
@@ -789,6 +794,19 @@ bool proc_page_allowed(int s)
     if (!p) return true;
     uint64_t mine = mem_slot_pages(s);
     bool ok = p->rlim[RLIMIT_AS_][0] == RLIM_INF || (mine + 1) * 4096 <= p->rlim[RLIMIT_AS_][0];
+    if (ok) {
+        /* Unreserved processes cannot consume pages reserved for critical services */
+        uint64_t free_pages = mem_free() / 4096;
+        uint64_t reserved_unspent = 0;
+        for (int i = 0; i < NPROC; i++) {
+            if (procs[i].state == P_RUN && procs[i].slot >= 0 && procs[i].mem_reserve_pages > 0 && &procs[i] != p) {
+                uint64_t u = mem_slot_pages(procs[i].slot);
+                if (procs[i].mem_reserve_pages > u) reserved_unspent += procs[i].mem_reserve_pages - u;
+            }
+        }
+        bool within_own_reserve = (p->mem_reserve_pages > 0 && mine + 1 <= p->mem_reserve_pages);
+        if (!within_own_reserve && free_pages <= reserved_unspent) ok = false;
+    }
     if (ok && p->uid != 0) {
         uint64_t theirs = 0;
         for (int i = 0; i < NPROC; i++)
@@ -1044,7 +1062,10 @@ static int prio_of_nice(int nice) { return nice > 0 ? PROC_PRIO_LOW : PROC_PRIO_
 
 void proc_apply_nice(struct proc *p)
 {
-    if (p->slot >= 0) mem_slot_set_prio(p->slot, prio_of_nice(p->nice));
+    if (p->slot >= 0) {
+        int prio = p->prio_reserved ? PROC_PRIO_RESERVED : prio_of_nice(p->nice);
+        mem_slot_set_prio(p->slot, prio);
+    }
 }
 
 static long sys_priority(bool set, long which, long who, long prio)

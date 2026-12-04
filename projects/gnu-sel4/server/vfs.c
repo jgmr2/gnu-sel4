@@ -424,6 +424,8 @@ static long do_open(long dirfd, uint32_t flags, uint32_t mode)
     char abs[FS_PATH_MAX];
     long r = normalize(dirfd, client_path(0), abs);
     if (r) return r;
+    unsigned need = ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) ? 3 : 1;
+    if ((r = cap_check_path(cur, abs, need)) < 0) return r;
 
     int type = dev_type(abs);
     uint32_t ino = 0;
@@ -829,6 +831,7 @@ static long do_stat(long dirfd, long flags)
     char abs[FS_PATH_MAX];
     long r = normalize(dirfd, path, abs);
     if (r) return r;
+    if ((r = cap_check_path(cur, abs, 1)) < 0) return r;
     int type = dev_type(abs);
     if (type != OF_FREE) {
         uint32_t rdev = 0;
@@ -908,6 +911,8 @@ static long path_op(long nr, long dirfd, long a, long b)
     char abs[FS_PATH_MAX];
     long r = normalize(dirfd, client_path(0), abs);
     if (r) return r;
+    unsigned need = (nr == __NR_chdir || nr == __NR_readlink || nr == __NR_access || nr == __NR_statfs) ? 1 : 2;
+    if ((r = cap_check_path(cur, abs, need)) < 0) return r;
     uint32_t mode;
 
     switch (nr) {

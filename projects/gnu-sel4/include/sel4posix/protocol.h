@@ -54,6 +54,7 @@
  * entry point gives the frame back (MR1) and the server puts every register back from it */
 #define POSIX_SYS_ASYNC_RETURN 1001
 #define POSIX_SYS_VFORK 1002
+#define POSIX_SYS_CAP   1003
 #ifndef __ASSEMBLER__
 #ifdef __aarch64__
 struct posix_async_frame { uint64_t pc, sp, spsr, x[31]; };

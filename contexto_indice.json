@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T18:03:42.948676+00:00",
+  "generated_at": "2026-12-04T18:30:06.260297+00:00",
   "phase": "post",
   "rules": {
     "max_lines_per_file": 500,
@@ -10,7 +10,7 @@
       },
       {
         "path": "projects/gnu-sel4/runtime/syscall.c",
-        "lines": 1579
+        "lines": 1582
       },
       {
         "path": "projects/gnu-sel4/server/mem.c",
@@ -18,7 +18,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/proc.c",
-        "lines": 1445
+        "lines": 1466
       },
       {
         "path": "projects/gnu-sel4/server/tty.c",
@@ -26,7 +26,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/vfs.c",
-        "lines": 1615
+        "lines": 1620
       }
     ]
   },
@@ -36,18 +36,22 @@
   },
   "git": {
     "branch": "cloud",
-    "last_commit": "43b132b cloud: silence timer_ticker periodic log and wire native cc/gcc/c++/g++ wrappers",
+    "last_commit": "f6d7bcb cloud: Nivel 1 (BLK_REQ_FLUSH + RO_ROOT) and Nivel 2 (zero-copy POSIX_SYS_VFORK) [skip ci]",
     "changed_files": [
       "M contexto_indice.json",
-      " M projects/gnu-sel4/fs/ext2/fs_ext2.c",
       " M projects/gnu-sel4/include/sel4posix/protocol.h",
-      " M projects/gnu-sel4/rootfs/etc/rc",
+      " M projects/gnu-sel4/rootfs/etc/tests.sh",
       " M projects/gnu-sel4/runtime/syscall.c",
+      " M projects/gnu-sel4/server/posix_server.c",
       " M projects/gnu-sel4/server/proc.c",
       " M projects/gnu-sel4/server/server.h",
+      " M projects/gnu-sel4/server/vfs.c",
       " M projects/gnu-sel4/system.mk",
       " M tools/indexer_state.json",
-      " M tools/prompts_log.jsonl"
+      " M tools/prompts_log.jsonl",
+      "?? projects/gnu-sel4/apps/captest/",
+      "?? projects/gnu-sel4/include/sel4posix/cap.h",
+      "?? projects/gnu-sel4/server/cap.c"
     ]
   },
   "build": {
@@ -60,9 +64,9 @@
     "status": "ok",
     "summary": [
       "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
-      "PASS: 45 tests, 0 failures (29 s)"
+      "PASS: 46 tests, 0 failures (29 s)"
     ],
-    "updated_at": "2026-12-04T18:03:16.967659+00:00"
+    "updated_at": "2026-12-04T18:29:43.587397+00:00"
   },
   "dependencies": {
     "projects/gnu-sel4/apps/asynctest/asynctest.c": [
@@ -74,6 +78,16 @@
       "sys/time.h",
       "sys/wait.h",
       "unistd.h"
+    ],
+    "projects/gnu-sel4/apps/captest/captest.c": [
+      "stdio.h",
+      "stdlib.h",
+      "fcntl.h",
+      "unistd.h",
+      "errno.h",
+      "sys/socket.h",
+      "sys/wait.h",
+      "sel4posix/cap.h"
     ],
     "projects/gnu-sel4/apps/filetest/filetest.c": [
       "stdio.h",
@@ -289,6 +303,11 @@
       "sddf/blk/storage_info.h",
       "sel4posix/fs_protocol.h"
     ],
+    "projects/gnu-sel4/include/sel4posix/cap.h": [
+      "stdint.h",
+      "sel4posix/protocol.h",
+      "unistd.h"
+    ],
     "projects/gnu-sel4/include/sel4posix/net_protocol.h": [
       "stdint.h"
     ],
@@ -429,6 +448,11 @@
       "stdbool.h",
       "sel4/sel4.h",
       "sel4/sel4_arch/mapping.h"
+    ],
+    "projects/gnu-sel4/server/cap.c": [
+      "server.h",
+      "syscall_nr.h",
+      "sel4posix/cap.h"
     ],
     "projects/gnu-sel4/server/clock.c": [
       "os/sddf.h",
@@ -627,11 +651,6 @@
   },
   "recent_prompts": [
     {
-      "ts": "2026-12-04T05:50:34.228656+00:00",
-      "phase": "post",
-      "prompt": "Size optimization build completed"
-    },
-    {
       "ts": "2026-12-04T06:00:13.501618+00:00",
       "phase": "pre",
       "prompt": "Hito 0: verify Cloud-Dev tests and measure RELEASE=1 image"
@@ -700,6 +719,11 @@
       "ts": "2026-12-04T18:03:16.966619+00:00",
       "phase": "post",
       "prompt": "Nivel 2 completed: zero-copy POSIX_SYS_VFORK for posix_spawn and clang"
+    },
+    {
+      "ts": "2026-12-04T18:29:43.586205+00:00",
+      "phase": "post",
+      "prompt": "Nivel 3 completed: native Capsicum/unveil capabilities and MCS/RAM reservations"
     }
   ],
   "files": [
@@ -791,6 +815,34 @@
         "sys/time.h",
         "sys/wait.h",
         "unistd.h"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/captest/captest.c",
+      "lines": 64,
+      "over_500": false,
+      "bytes": 2266,
+      "functions": [
+        "main",
+        "close",
+        "sel4_cap_enter",
+        "_exit",
+        "waitpid",
+        "CHECK",
+        "unlink"
+      ],
+      "variables": [
+        "failures"
+      ],
+      "depends_on": [
+        "stdio.h",
+        "stdlib.h",
+        "fcntl.h",
+        "unistd.h",
+        "errno.h",
+        "sys/socket.h",
+        "sys/wait.h",
+        "sel4posix/cap.h"
       ]
     },
     {
@@ -1534,6 +1586,25 @@
       ]
     },
     {
+      "path": "projects/gnu-sel4/include/sel4posix/cap.h",
+      "lines": 47,
+      "over_500": false,
+      "bytes": 1405,
+      "functions": [
+        "sel4_cap_enter",
+        "sel4_cap_unveil",
+        "sel4_cap_lock",
+        "sel4_cap_reserve",
+        "sel4_cap_query"
+      ],
+      "variables": [],
+      "depends_on": [
+        "stdint.h",
+        "sel4posix/protocol.h",
+        "unistd.h"
+      ]
+    },
+    {
       "path": "projects/gnu-sel4/include/sel4posix/fs_protocol.h",
       "lines": 99,
       "over_500": false,
@@ -1568,9 +1639,9 @@
     },
     {
       "path": "projects/gnu-sel4/include/sel4posix/protocol.h",
-      "lines": 66,
+      "lines": 67,
       "over_500": false,
-      "bytes": 3170,
+      "bytes": 3199,
       "functions": [],
       "variables": [],
       "depends_on": []
@@ -2205,9 +2276,9 @@
     },
     {
       "path": "projects/gnu-sel4/rootfs/etc/tests.sh",
-      "lines": 249,
+      "lines": 250,
       "over_500": false,
-      "bytes": 18599,
+      "bytes": 18625,
       "functions": [],
       "variables": [],
       "depends_on": []
@@ -2269,9 +2340,9 @@
     },
     {
       "path": "projects/gnu-sel4/runtime/syscall.c",
-      "lines": 1579,
+      "lines": 1582,
       "over_500": true,
-      "bytes": 64683,
+      "bytes": 64829,
       "functions": [
         "__attribute__",
         "void",
@@ -2420,6 +2491,30 @@
         "stdbool.h",
         "sel4/sel4.h",
         "sel4/sel4_arch/mapping.h"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/server/cap.c",
+      "lines": 142,
+      "over_500": false,
+      "bytes": 4704,
+      "functions": [
+        "restriction",
+        "cap_fork",
+        "memcpy",
+        "cap_handles",
+        "cap_check_syscall",
+        "path_prefix_match",
+        "cap_check_path",
+        "slog",
+        "cap_syscall",
+        "proc_apply_nice"
+      ],
+      "variables": [],
+      "depends_on": [
+        "server.h",
+        "syscall_nr.h",
+        "sel4posix/cap.h"
       ]
     },
     {
@@ -2687,9 +2782,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/posix_server.c",
-      "lines": 235,
+      "lines": 239,
       "over_500": false,
-      "bytes": 8852,
+      "bytes": 9024,
       "functions": [
         "copy_str",
         "sys_uname",
@@ -2732,9 +2827,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/proc.c",
-      "lines": 1445,
+      "lines": 1466,
       "over_500": true,
-      "bytes": 54523,
+      "bytes": 55494,
       "functions": [
         "TCB",
         "proc_by_slot",
@@ -2743,6 +2838,7 @@
         "proc_wake_mask",
         "proc_alloc",
         "memset",
+        "cap_init_proc",
         "slot_alloc",
         "slot_drain",
         "mem_slot_consumed_us",
@@ -2763,6 +2859,7 @@
         "sys_execve",
         "sys_fork",
         "cred_copy",
+        "cap_fork",
         "vfs_fork",
         "proc_apply_nice",
         "vfork_wake_parent",
@@ -2793,9 +2890,7 @@
         "SIGCONT",
         "proc_continue",
         "proc_pgrp_orphaned",
-        "async_signal",
-        "seL4_TCB_Suspend",
-        "seL4_TCB_Resume"
+        "async_signal"
       ],
       "variables": [
         "procs",
@@ -2852,9 +2947,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/server.h",
-      "lines": 347,
+      "lines": 364,
       "over_500": false,
-      "bytes": 16400,
+      "bytes": 17166,
       "functions": [
         "proc_init",
         "proc_start_init",
@@ -2879,6 +2974,12 @@
         "cred_may_signal",
         "cred_handles",
         "cred_syscall",
+        "cap_handles",
+        "cap_init_proc",
+        "cap_fork",
+        "cap_check_syscall",
+        "cap_check_path",
+        "cap_syscall",
         "mem_init",
         "mem_total",
         "mem_free",
@@ -2909,13 +3010,7 @@
         "mem_fork",
         "mem_fault",
         "mem_slot_pages",
-        "mem_shm_new",
-        "mem_shm_ref",
-        "mem_shm_unref",
-        "mem_shm_size",
-        "mem_shm_truncate",
-        "mem_shm_rw",
-        "mem_shm_map"
+        "mem_shm_new"
       ],
       "variables": [],
       "depends_on": [
@@ -3041,9 +3136,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.c",
-      "lines": 1615,
+      "lines": 1620,
       "over_500": true,
-      "bytes": 64897,
+      "bytes": 65283,
       "functions": [
         "fd_get",
         "ofile_alloc",
@@ -3343,7 +3438,7 @@
       "path": "projects/gnu-sel4/system.mk",
       "lines": 470,
       "over_500": false,
-      "bytes": 25114,
+      "bytes": 25118,
       "functions": [],
       "variables": [
         "SUPPORTED_BOARDS",

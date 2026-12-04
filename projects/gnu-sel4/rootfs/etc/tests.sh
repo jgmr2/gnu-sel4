@@ -84,6 +84,7 @@ check() {          # check <name> <command...>; output lines starting with "INFO
 check proctest    proctest
 check threadtest  threadtest
 check mmaptest    mmaptest
+check captest     captest
 check cpptest     cpptest
 check phase1test  phase1test
 check ptytest     ptytest

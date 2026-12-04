@@ -140,7 +140,11 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     /* A FIFO open that waited and was abandoned (a signal, then something else): drop its count */
     if (cur->fifo_wait && n != __NR_open && n != __NR_openat) fifo_cancel_wait(cur);
 
-    if (cred_handles(n)) {
+    if ((r = cap_check_syscall(cur, n, a1)) < 0) {
+        /* denied by capability mode */
+    } else if (cap_handles(n)) {
+        r = cap_syscall(a1, a2, a3, a4);
+    } else if (cred_handles(n)) {
         r = cred_syscall(n, a1, a2, a3);
     } else if (proc_handles(n)) {
         r = proc_syscall(n, a1, a2, a3, a4, a5, a6);
