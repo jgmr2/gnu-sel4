@@ -142,6 +142,10 @@ static int cmd_init(int argc, char **argv)
         fprintf(stderr, "usage: mol init <image-name> <binary-or-dir>\n");
         return 1;
     }
+    if (geteuid() != 0) {
+        fprintf(stderr, "mol init: root privileges required (run with sudo)\n");
+        return 1;
+    }
     const char *name = argv[1], *src = argv[2];
     struct stat st;
     if (stat(src, &st) < 0) { perror(src); return 1; }
@@ -219,6 +223,7 @@ static int cmd_run(int argc, char **argv)
         else { fprintf(stderr, "mol run: unknown flag %s\n", a); return 1; }
     }
     if (i >= argc) { fprintf(stderr, "usage: mol run [opts] <image|dir> [cmd...]\n"); return 1; }
+    if (geteuid() != 0) { fprintf(stderr, "mol run: root privileges required (run with sudo)\n"); return 1; }
     const char *image = argv[i++];
     uint32_t cid = next_cid();
     char auto_name[64];
@@ -379,13 +384,20 @@ static int cmd_rm(int argc, char **argv)
 
 static int cmd_exec(int argc, char **argv)
 {
-    if (argc < 3) { fprintf(stderr, "usage: mol exec <name> <cmd...>\n"); return 1; }
+    int idx = 1;
+    while (idx < argc && argv[idx][0] == '-') {
+        if (!strcmp(argv[idx], "-i") || !strcmp(argv[idx], "-t") ||
+            !strcmp(argv[idx], "-it") || !strcmp(argv[idx], "-ti")) idx++;
+        else { fprintf(stderr, "mol exec: unknown flag %s\n", argv[idx]); return 1; }
+    }
+    if (idx + 1 >= argc) { fprintf(stderr, "usage: mol exec [-it] <container> <cmd...>\n"); return 1; }
+    if (geteuid() != 0) { fprintf(stderr, "mol exec: root privileges required (run with sudo)\n"); return 1; }
     char cdir[256], rdir[256], host[64], img[64], cmd[128];
     uint32_t cid = 0; int net = 1;
-    snprintf(cdir, sizeof cdir, "%s/%s", MOL_CTR_DIR, argv[1]);
+    snprintf(cdir, sizeof cdir, "%s/%s", MOL_CTR_DIR, argv[idx]);
     snprintf(rdir, sizeof rdir, "%s/rootfs", cdir);
     if (read_meta(cdir, &cid, host, sizeof host, &net, img, sizeof img, cmd, sizeof cmd) < 0) {
-        fprintf(stderr, "mol exec: %s not found\n", argv[1]);
+        fprintf(stderr, "mol exec: container '%s' not found (check 'mol ps')\n", argv[idx]);
         return 1;
     }
     pid_t pid = fork();
@@ -394,8 +406,8 @@ static int cmd_exec(int argc, char **argv)
         uint64_t keep = SEL4_CAP_ALL & ~SEL4_CAP_ADMIN;
         if (!net) keep &= ~SEL4_CAP_NET;
         if (sel4_cap_jail(rdir, cid, host, keep) < 0) _exit(126);
-        execv(argv[2], &argv[2]);
-        perror(argv[2]);
+        execv(argv[idx + 1], &argv[idx + 1]);
+        perror(argv[idx + 1]);
         _exit(127);
     }
     int st = 0;
