@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sel4posix/cap.h>
+#include <sel4posix/batch.h>
 
 static int failures;
 #define CHECK(cond, what) do { if (cond) printf("  ok   %s\n", what); \
@@ -93,5 +94,25 @@ int main(void)
     unlink("/ram/jail1/etc/id");
     rmdir("/ram/jail1/etc");
     rmdir("/ram/jail1");
+
+    /* 4. Syscall batching ring (POSIX_SYS_BATCH) */
+    struct posix_batch_ent b[4] = {
+        { .nr = SYS_getpid },
+        { .nr = SYS_getuid },
+        { .nr = SYS_geteuid },
+        { .nr = SYS_getgid },
+    };
+    long bd = sel4_batch_flush(b, 4);
+    CHECK(bd == 4 && b[0].ret == getpid() && b[1].ret == getuid() &&
+          b[2].ret == geteuid() && b[3].ret == getgid(), "batch_flush (4 cred/proc syscalls)");
+    struct posix_batch_ent b_blk[2] = {
+        { .nr = SYS_getpid },
+        { .nr = SYS_nanosleep, .a1 = 1000000 },
+    };
+    long bd2 = sel4_batch_flush(b_blk, 2);
+    CHECK(bd2 == 1 && b_blk[0].ret == getpid(), "batch_flush stops before blocking syscall");
+    CHECK(sel4_batch_flush(b, 0) == 0 && sel4_batch_flush(b, POSIX_BATCH_MAX + 1) < 0,
+          "batch_flush bounds check");
+
     return failures ? 1 : 0;
 }

@@ -18,6 +18,7 @@
 #include "arch.h"
 #include "syscall_nr.h"       /* Linux x86_64 __NR_* (generated from musl) */
 #include "syscall_names.h"    /* names for the messages (generated from musl) */
+#include <sel4posix/batch.h>
 
 /* Buffer shared with the process making the current call */
 uintptr_t client_buf;
@@ -92,6 +93,71 @@ size_t trace_text(char *dst, size_t max)
 #endif
 }
 
+static long dispatch_one(long n, int64_t a1, int64_t a2, int64_t a3,
+                         int64_t a4, int64_t a5, int64_t a6)
+{
+    long r;
+    if ((r = cap_check_syscall(cur, n, a1)) < 0) {
+        /* denied by capability mode */
+    } else if (cap_handles(n)) {
+        r = cap_syscall(a1, a2, a3, a4);
+    } else if (cred_handles(n)) {
+        r = cred_syscall(n, a1, a2, a3);
+    } else if (proc_handles(n)) {
+        r = proc_syscall(n, a1, a2, a3, a4, a5, a6);
+    } else if (vfs_handles(n)) {
+        r = vfs_syscall(n, a1, a2, a3, a4, a5, a6);
+    } else {
+        switch (n) {
+        case __NR_uname:   r = sys_uname(); break;
+        /* sleep: the runtime passes the remaining ns; the timer wakes it up */
+        case __NR_nanosleep:
+            if (a1 <= 0) { r = 0; break; }
+            timer_wait(cur, a1);
+            r = POSIX_RETRY;
+            break;
+        /* tee/splice: there are no "pipe pages" to move; dash and other
+         * programs take EINVAL as "not applicable" and use read/write */
+        case __NR_tee: case __NR_splice: case __NR_vmsplice:
+                           r = -EINVAL; break;
+        default:
+            report_unimplemented(n);
+            r = -ENOSYS;
+        }
+    }
+    return r;
+}
+
+static struct posix_batch_ent batch_tmp[POSIX_BATCH_MAX];
+
+static long sys_batch(int64_t count)
+{
+    if (count < 0 || count > POSIX_BATCH_MAX) return -EINVAL;
+    if (count == 0) return 0;
+    struct posix_batch_ent *shm = (struct posix_batch_ent *)client_buf;
+    memcpy(batch_tmp, shm, (size_t)count * sizeof(batch_tmp[0]));
+    long done = 0;
+    for (long i = 0; i < count; i++) {
+        long sn = (long)batch_tmp[i].nr;
+        if (sn == POSIX_SYS_BATCH) {
+            batch_tmp[i].ret = -EINVAL;
+            done++;
+            continue;
+        }
+        long sr = dispatch_one(sn, batch_tmp[i].a1, batch_tmp[i].a2,
+                               batch_tmp[i].a3, batch_tmp[i].a4,
+                               batch_tmp[i].a5, batch_tmp[i].a6);
+        if (sr == POSIX_RETRY || cur->stop_self || cur->state != P_RUN) {
+            if (sr == POSIX_RETRY) cur->blocked = false;
+            break;
+        }
+        batch_tmp[i].ret = sr;
+        done++;
+    }
+    if (done > 0) memcpy(shm, batch_tmp, (size_t)done * sizeof(batch_tmp[0]));
+    return done;
+}
+
 microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
 {
     (void)msginfo;
@@ -140,33 +206,11 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     /* A FIFO open that waited and was abandoned (a signal, then something else): drop its count */
     if (cur->fifo_wait && n != __NR_open && n != __NR_openat) fifo_cancel_wait(cur);
 
-    if ((r = cap_check_syscall(cur, n, a1)) < 0) {
-        /* denied by capability mode */
-    } else if (cap_handles(n)) {
-        r = cap_syscall(a1, a2, a3, a4);
-    } else if (cred_handles(n)) {
-        r = cred_syscall(n, a1, a2, a3);
-    } else if (proc_handles(n)) {
-        r = proc_syscall(n, a1, a2, a3, a4, a5, a6);
-    } else if (vfs_handles(n)) {
-        r = vfs_syscall(n, a1, a2, a3, a4, a5, a6);
+    if (n == POSIX_SYS_BATCH) {
+        r = sys_batch(a2);
+        reply_direct = false;
     } else {
-        switch (n) {
-        case __NR_uname:   r = sys_uname(); break;
-        /* sleep: the runtime passes the remaining ns; the timer wakes it up */
-        case __NR_nanosleep:
-            if (a1 <= 0) { r = 0; break; }
-            timer_wait(cur, a1);
-            r = POSIX_RETRY;
-            break;
-        /* tee/splice: there are no "pipe pages" to move; dash and other
-         * programs take EINVAL as "not applicable" and use read/write */
-        case __NR_tee: case __NR_splice: case __NR_vmsplice:
-                           r = -EINVAL; break;
-        default:
-            report_unimplemented(n);
-            r = -ENOSYS;
-        }
+        r = dispatch_one(n, a1, a2, a3, a4, a5, a6);
     }
     if (n >= 0 && n < PERF_NSYS) perf_add(&perf_sys[n], 1, t0);
     procfs_load_tick();

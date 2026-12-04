@@ -28,6 +28,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sel4posix/batch.h>
 #include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/time.h>
@@ -1581,6 +1582,19 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
         if (a1 == 1) return PATH_CALL(a2, n, a1, 0, a3, a4, 0, 0);
         if (a1 == 5) return PATH2_CALL(a2, a4, n, a1, 0, a3, a5, 0, 0);
         return server_call(n, a1, a2, a3, a4, a5, a6);
+    case POSIX_SYS_BATCH: {
+        int cnt = (int)a2;
+        if (cnt < 0 || cnt > POSIX_BATCH_MAX) return -EINVAL;
+        if (cnt == 0) return 0;
+        size_t bytes = (size_t)cnt * sizeof(struct posix_batch_ent);
+        memcpy((void *)rt_buf(), (const void *)a1, bytes);
+        long r = server_call(POSIX_SYS_BATCH, 0, cnt, 0, 0, 0, 0);
+        if (r > 0) {
+            int done = (int)(r < cnt ? r : cnt);
+            memcpy((void *)a1, (const void *)rt_buf(), (size_t)done * sizeof(struct posix_batch_ent));
+        }
+        return r;
+    }
     /* the rest: no pointers (or not translated yet) -> to the server as is */
     default:
         return server_call(n, a1, a2, a3, a4, a5, a6);
