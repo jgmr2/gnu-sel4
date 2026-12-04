@@ -1,0 +1,25 @@
+CAP(2)                      Manual de GNU/seL4                      CAP(2)
+
+NOMBRE
+    cap — Capacidades nativas (Capsicum/unveil) y reservas garantizadas
+
+API C (<sel4posix/cap.h>)
+    sel4_cap_enter(keep_mask)
+        Recorta de forma irreversible las capacidades del proceso:
+        SEL4_CAP_FS_READ, SEL4_CAP_FS_WRITE, SEL4_CAP_FS_EXEC,
+        SEL4_CAP_NET, SEL4_CAP_PROC, SEL4_CAP_ADMIN, SEL4_CAP_ALL.
+
+    sel4_cap_unveil(path, perms) / sel4_cap_lock()
+        Restringe rutas accesibles (SEL4_UNVEIL_R/W/X). Al llamar
+        sel4_cap_lock() no pueden añadirse nuevas rutas.
+
+    sel4_cap_jail(root, cid, hostname, keep_mask)
+        Aisla rootfs, espacio de PIDs (cid), hostname y suelta ADMIN.
+
+    sel4_cap_reserve(mem_bytes, prio_high)
+        (Solo root) Reserva páginas de RAM protegidas contra otros
+        procesos y eleva prioridad MCS (PROC_PRIO_RESERVED = 105).
+
+AUDITORÍA
+    Cada acceso denegado queda registrado en /proc/log con evento
+    "cap-denied" (formato JSON Lines).

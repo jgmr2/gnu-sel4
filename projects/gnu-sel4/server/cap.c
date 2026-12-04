@@ -16,6 +16,9 @@ void cap_init_proc(struct proc *p)
     p->cap_nrules = 0;
     p->mem_reserve_pages = 0;
     p->prio_reserved = false;
+    p->cid = 0;
+    p->root[0] = 0;
+    p->uts_name[0] = 0;
 }
 
 void cap_fork(struct proc *dst, const struct proc *src)
@@ -25,6 +28,9 @@ void cap_fork(struct proc *dst, const struct proc *src)
     dst->cap_locked = src->cap_locked;
     dst->cap_nrules = src->cap_nrules;
     memcpy(dst->cap_rules, src->cap_rules, sizeof dst->cap_rules);
+    dst->cid = src->cid;
+    memcpy(dst->root, src->root, sizeof dst->root);
+    memcpy(dst->uts_name, src->uts_name, sizeof dst->uts_name);
     /* Critical resource reservations stay with the service itself unless re-requested */
     dst->mem_reserve_pages = 0;
     dst->prio_reserved = false;
@@ -135,6 +141,39 @@ long cap_syscall(long op, long a1, long a2, long a3)
     }
     case CAP_OP_QUERY:
         return (long)cur->cap_rights;
+    case CAP_OP_JAIL: {
+        if (cur->euid != 0 || !(cur->cap_rights & SEL4_CAP_ADMIN) || cur->cid != 0) return -EPERM;
+        const char *root = (const char *)client_buf;
+        const char *host = (const char *)(client_buf + POSIX_BUF_PATH2);
+        if (!root[0] || root[0] != '/') return -EINVAL;
+        size_t rn = strlen(root);
+        bool dotdot = false;
+        for (size_t i = 0; i + 1 < rn; i++) if (root[i] == '.' && root[i + 1] == '.') dotdot = true;
+        if (rn >= sizeof cur->root || dotdot) return -EINVAL;
+        if (a2 <= 0) return -EINVAL;
+        cur->cid = (uint32_t)a2;
+        memcpy(cur->root, root, rn + 1);
+        if (rn > 1 && cur->root[rn - 1] == '/') cur->root[rn - 1] = 0;
+        memcpy(cur->cwd, cur->root, strlen(cur->root) + 1);
+        if (host[0]) {
+            size_t hn = strlen(host);
+            if (hn >= sizeof cur->uts_name) hn = sizeof cur->uts_name - 1;
+            memcpy(cur->uts_name, host, hn);
+            cur->uts_name[hn] = 0;
+        }
+        cur->cap_nrules = 0;
+        memcpy(cur->cap_rules[0].path, cur->root, strlen(cur->root) + 1);
+        cur->cap_rules[0].perms = SEL4_UNVEIL_R | SEL4_UNVEIL_W | SEL4_UNVEIL_X;
+        memcpy(cur->cap_rules[1].path, "/proc", 6);
+        cur->cap_rules[1].perms = SEL4_UNVEIL_R;
+        memcpy(cur->cap_rules[2].path, "/dev", 5);
+        cur->cap_rules[2].perms = SEL4_UNVEIL_R | SEL4_UNVEIL_W;
+        cur->cap_nrules = 3;
+        cur->cap_unveiled = true;
+        cur->cap_locked = true;
+        cur->cap_rights &= ((uint64_t)a3 & SEL4_CAP_ALL) & ~SEL4_CAP_ADMIN;
+        return 0;
+    }
     default:
         return -EINVAL;
     }

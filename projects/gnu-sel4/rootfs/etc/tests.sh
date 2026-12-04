@@ -85,6 +85,7 @@ check proctest    proctest
 check threadtest  threadtest
 check mmaptest    mmaptest
 check captest     captest
+check moltest     moltest
 check cpptest     cpptest
 check phase1test  phase1test
 check ptytest     ptytest

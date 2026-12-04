@@ -126,7 +126,7 @@ static int lookup(const char *abs, struct proc **pp, int *kind)
             pid = pid * 10 + (*d - '0');
         }
         proc = proc_by_pid(pid);
-        if (!proc) return F_NONE;
+        if (!proc || (cur && cur->cid && proc->cid != cur->cid)) return F_NONE;
     }
     if (proc) {
         *pp = proc;
@@ -419,7 +419,7 @@ long procfs_getdents(const char *abs, uint64_t *pos, char *dst, size_t len)
             type = root_ents[i - 2].dt;
         } else if (id == F_ROOT && i - 2 - N(root_ents) < NPROC) {
             struct proc *q = &procs[i - 2 - N(root_ents)];
-            if (q->state == P_FREE) { (*pos)++; continue; }
+            if (q->state == P_FREE || (cur && cur->cid && q->cid != cur->cid)) { (*pos)++; continue; }
             sddf_snprintf(name, sizeof name, "%d", q->pid);
             nm = name;
             type = DT_DIR;

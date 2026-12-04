@@ -34,7 +34,7 @@ static long sys_uname(void)
     /* Linux struct utsname: 6 fields of 65 bytes */
     char *u = (char *)client_buf;
     copy_str(u + 0 * 65, "seL4", 65);
-    copy_str(u + 1 * 65, "gnu-sel4", 65);
+    copy_str(u + 1 * 65, cur && cur->uts_name[0] ? cur->uts_name : "gnu-sel4", 65);
     copy_str(u + 2 * 65, "microkit-2.3.1", 65);
     copy_str(u + 3 * 65, "posix_server 0.4", 65);
     copy_str(u + 4 * 65, ARCH_UNAME, 65);

@@ -31,3 +31,6 @@
 {"ts": "2026-12-04T18:03:16.966619+00:00", "phase": "post", "prompt": "Nivel 2 completed: zero-copy POSIX_SYS_VFORK for posix_spawn and clang"}
 {"ts": "2026-12-04T18:29:43.586205+00:00", "phase": "post", "prompt": "Nivel 3 completed: native Capsicum/unveil capabilities and MCS/RAM reservations"}
 {"ts": "2026-12-04T18:38:20.471715+00:00", "phase": "post", "prompt": "Nivel 4 completed: zero-user-copy sendfile from fs_cache/tmpfs to netstack"}
+{"ts": "2026-12-04T18:51:08.836265+00:00", "phase": "post", "prompt": "molcajete Fase M1 completed: CAP_OP_JAIL (root, cid, uts_name isolation)"}
+{"ts": "2026-12-04T19:02:57.811838+00:00", "phase": "post", "prompt": "molcajete Fase M2 completed: mol CLI + docker/podman aliases + moltest"}
+{"ts": "2026-12-04T19:08:24.547838+00:00", "phase": "post", "prompt": "Add /bin/man, /usr/share/man/*.txt manual pages, and --help flags"}

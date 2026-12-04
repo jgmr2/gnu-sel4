@@ -1,0 +1,21 @@
+SEL4-CC(1)                  Manual de GNU/seL4                  SEL4-CC(1)
+
+NOMBRE
+    sel4-cc, cc, gcc, sel4-c++, c++, g++ — Compilación nativa C/C++
+
+DESCRIPCIÓN
+    Envuelven clang 18.1.8 y lld enlazando estáticamente contra musl 1.2.6,
+    libsel4posix.a (syscalls vía IPC seL4) y libc++ (para C++17/20).
+    Los archivos temporales se colocan automáticamente en /ram (tmpfs).
+
+USO
+    cc hola.c -o app
+    cc -O2 -Wall prog.c -o /ram/prog
+    c++ -O2 -std=c++17 app.cpp -o /ram/apppp
+    cc -c modulo.c -o modulo.o
+
+NOTAS
+    - Todos los binarios son ELF estáticos en base 0x10000000.
+    - clang y lld usan POSIX_SYS_VFORK (zero-copy) al invocar cc1/ld.lld.
+    - Para usar clang/clang++ crudo sin wrapper, invoca directamente
+      /bin/clang o /bin/clang++.

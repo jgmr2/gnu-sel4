@@ -1,0 +1,38 @@
+MOL(1)                      Manual de GNU/seL4                      MOL(1)
+
+NOMBRE
+    mol (molcajete) — Motor de contenedores nativo sin daemon
+    Aliases transparentes: docker, podman
+
+SINOPSIS
+    mol init <imagen> <binario|directorio>
+    mol images
+    mol run [OPCIONES] <imagen|directorio> [comando...]
+    mol ps
+    mol logs <nombre>
+    mol exec <nombre> <comando...>
+    mol stop <nombre>
+    mol rm [-f] <nombre>
+
+OPCIONES DE RUN
+    --name <nombre>     Nombre del contenedor
+    -d, --detach        Ejecuta en segundo plano (logs en /ram/mol/c/<n>/log)
+    --rm                Elimina el contenedor al terminar
+    -m, --memory <N>M   Límite de RAM (RLIMIT_AS), ej. 32M
+    --pids-limit <N>    Máximo de procesos (RLIMIT_NPROC)
+    --net=none          Sin red (suelta SEL4_CAP_NET)
+    --hostname <h>      Hostname aislado (uname -n)
+    -v <host>:<cont>    Copia ruta del host dentro del rootfs del contenedor
+
+CÓMO FUNCIONA EL AISLAMIENTO
+    Cada contenedor entra en sel4_cap_jail():
+    - Su '/' queda confinado a /ram/mol/c/<nombre>/rootfs (sin escape '..')
+    - Su /proc y kill() solo ven procesos de su propio cid
+    - Pierde SEL4_CAP_ADMIN y bloquea nuevas rutas con cap_lock()
+    - Arranca procesos con POSIX_SYS_VFORK (sin copiar memoria del padre)
+
+EJEMPLOS
+    cc app.c -o /ram/app
+    mol init miapp /ram/app
+    mol run --rm --net=none --hostname box1 miapp
+    docker ps

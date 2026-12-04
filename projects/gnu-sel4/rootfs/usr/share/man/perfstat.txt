@@ -1,0 +1,14 @@
+PERFSTAT(1)                 Manual de GNU/seL4                 PERFSTAT(1)
+
+NOMBRE
+    perfstat — Perfilado de syscalls, fallos de página y disco (TSC)
+
+USO
+    perfstat [COMANDO [ARGS...]]
+        Sin argumentos: imprime contadores acumulados desde el arranque.
+        Con comando: mide qué cambió exactamente mientras corrió el
+        comando (ordenado por tiempo total en ms y us por llamada).
+
+ARCHIVOS RELACIONADOS
+    /proc/perf    Tabla cruda de contadores TSC
+    /proc/log     Registro estructurado JSON Lines (slog)

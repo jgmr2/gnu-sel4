@@ -9,7 +9,11 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <string.h>
 #include <sel4posix/cap.h>
 
 static int failures;
@@ -59,5 +63,35 @@ int main(void)
     waitpid(pid, &st, 0);
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "unveil + cap_lock + cap_enter + inheritance");
     unlink("/ram/captest.txt");
+
+    /* 3. Container jail isolation (root, cid, uts_name) */
+    mkdir("/ram/jail1", 0755);
+    mkdir("/ram/jail1/etc", 0755);
+    int jf = open("/ram/jail1/etc/id", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (jf >= 0) { write(jf, "box1\n", 5); close(jf); }
+    pid_t jpid = fork();
+    if (jpid == 0) {
+        if (sel4_cap_jail("/ram/jail1", 42, "box1", SEL4_CAP_ALL) != 0) _exit(20);
+        char cwd[64];
+        if (!getcwd(cwd, sizeof cwd) || strcmp(cwd, "/") != 0) _exit(21);
+        struct utsname u;
+        if (uname(&u) != 0 || strcmp(u.nodename, "box1") != 0) _exit(22);
+        char buf[16] = {0};
+        int fd = open("/etc/id", O_RDONLY);
+        if (fd < 0 || read(fd, buf, 4) != 4 || strcmp(buf, "box1") != 0) _exit(23);
+        close(fd);
+        if (open("/../../etc/passwd", O_RDONLY) >= 0) _exit(24);
+        if (kill(1, 0) == 0 || errno != ESRCH) _exit(25);
+        struct stat stp;
+        if (stat("/proc/1", &stp) == 0) _exit(26);
+        if (sel4_cap_jail("/", 0, "host", SEL4_CAP_ALL) == 0) _exit(27);
+        _exit(0);
+    }
+    int jst = 0;
+    waitpid(jpid, &jst, 0);
+    CHECK(WIFEXITED(jst) && WEXITSTATUS(jst) == 0, "cap_jail (root + cid + uts_name + no escape)");
+    unlink("/ram/jail1/etc/id");
+    rmdir("/ram/jail1/etc");
+    rmdir("/ram/jail1");
     return failures ? 1 : 0;
 }

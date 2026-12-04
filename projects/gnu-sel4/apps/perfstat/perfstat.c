@@ -52,6 +52,12 @@ static void show(struct ctr *c, int k, unsigned long long hz)
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        puts("uso: perfstat [COMANDO [ARGS...]]\n"
+             "  Sin argumentos: muestra contadores TSC desde el arranque (/proc/perf).\n"
+             "  Con comando: mide syscalls, fallos de pagina y disco durante su ejecucion.");
+        return 0;
+    }
     static struct ctr a[MAXC], b[MAXC];
     unsigned long long hz = 0;
     int ka = load(a, &hz);

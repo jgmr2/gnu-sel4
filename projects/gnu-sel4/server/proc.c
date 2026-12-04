@@ -1041,6 +1041,7 @@ static long sys_kill(long pid, long sig)
     for (int i = 0; i < NPROC; i++) {
         struct proc *q = &procs[i];
         if (q->state != P_RUN) continue;
+        if (cur->cid && q->cid != cur->cid) continue;
         bool match = pid > 0 ? q->pid == pid : pid == 0 ? q->pgid == cur->pgid :
                      pid == -1 ? q->pid != 1 && q != cur : q->pgid == -pid;   /* -1: all but init and itself */
         if (!match) continue;

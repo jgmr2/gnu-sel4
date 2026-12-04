@@ -360,7 +360,26 @@ long normalize(long dirfd, const char *path, char *out)
     /* ".." after a symlink means the link target's parent (POSIX): resolve physically. Only
      * when ".." is there, so the usual case stays a lexical, lookup-free operation */
     for (const char *q = tmp; *q; q++)
-        if (q[0] == '/' && q[1] == '.' && q[2] == '.' && (q[3] == '/' || q[3] == 0)) return realpath_abs(tmp, out);
+        if (q[0] == '/' && q[1] == '.' && q[2] == '.' && (q[3] == '/' || q[3] == 0)) {
+            long rr = realpath_abs(tmp, out);
+            if (rr) return rr;
+            break;
+        }
+    if (cur && cur->root[0] && strcmp(cur->root, "/") != 0) {
+        bool vdev = (!strcmp(out, "/proc") || !strncmp(out, "/proc/", 6) ||
+                     !strcmp(out, "/dev/null") || !strcmp(out, "/dev/zero") ||
+                     !strcmp(out, "/dev/urandom") || !strcmp(out, "/dev/console"));
+        if (!vdev) {
+            size_t rl = strlen(cur->root), ol = strlen(out);
+            if (path[0] == '/') {
+                if (rl + ol + 1 > FS_PATH_MAX) return -ENAMETOOLONG;
+                if (ol == 1 && out[0] == '/') memcpy(out, cur->root, rl + 1);
+                else { memmove(out + rl, out, ol + 1); memcpy(out, cur->root, rl); }
+            } else if (strncmp(out, cur->root, rl) != 0 || (out[rl] != '\0' && out[rl] != '/')) {
+                memcpy(out, cur->root, rl + 1);
+            }
+        }
+    }
     return 0;
 }
 
@@ -1277,9 +1296,14 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_newfstatat: return do_stat(a1, a4);
     case __NR_getdents64: return do_getdents(a1, a3);
     case __NR_getcwd: {
-        size_t len = strlen(cur->cwd) + 1;
+        const char *cwd = cur->cwd;
+        if (cur->root[0] && strcmp(cur->root, "/") != 0) {
+            size_t rl = strlen(cur->root);
+            if (!strncmp(cwd, cur->root, rl)) cwd = cwd[rl] ? cwd + rl : "/";
+        }
+        size_t len = strlen(cwd) + 1;
         if ((size_t)a2 < len) return -ERANGE;
-        memcpy((void *)client_buf, cur->cwd, len);
+        memcpy((void *)client_buf, cwd, len);
         return len;
     }
     case __NR_chdir:      return path_op(__NR_chdir, AT_FDCWD, 0, 0);

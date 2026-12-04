@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T18:38:37.131593+00:00",
+  "generated_at": "2026-12-04T19:08:49.420226+00:00",
   "phase": "post",
   "rules": {
     "max_lines_per_file": 500,
@@ -10,7 +10,7 @@
       },
       {
         "path": "projects/gnu-sel4/runtime/syscall.c",
-        "lines": 1588
+        "lines": 1589
       },
       {
         "path": "projects/gnu-sel4/server/mem.c",
@@ -18,7 +18,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/proc.c",
-        "lines": 1466
+        "lines": 1467
       },
       {
         "path": "projects/gnu-sel4/server/tty.c",
@@ -26,7 +26,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/vfs.c",
-        "lines": 1672
+        "lines": 1696
       }
     ]
   },
@@ -36,15 +36,27 @@
   },
   "git": {
     "branch": "cloud",
-    "last_commit": "e0f267f cloud: Nivel 3 (Capsicum/unveil capabilities and MCS/RAM reservations) [skip ci]",
+    "last_commit": "ae334b6 cloud: Nivel 4 (zero-user-copy sendfile from fs_cache/tmpfs to netstack) [skip ci]",
     "changed_files": [
       "M contexto_indice.json",
+      " M projects/gnu-sel4/apps/captest/captest.c",
+      " M projects/gnu-sel4/apps/perfstat/perfstat.c",
+      " M projects/gnu-sel4/include/sel4posix/cap.h",
+      " M projects/gnu-sel4/rootfs/etc/tests.sh",
       " M projects/gnu-sel4/runtime/syscall.c",
+      " M projects/gnu-sel4/server/cap.c",
+      " M projects/gnu-sel4/server/posix_server.c",
+      " M projects/gnu-sel4/server/proc.c",
+      " M projects/gnu-sel4/server/procfs.c",
+      " M projects/gnu-sel4/server/server.h",
       " M projects/gnu-sel4/server/vfs.c",
-      " M projects/gnu-sel4/server/vfs.h",
-      " M projects/gnu-sel4/server/vfs_net.c",
+      " M projects/gnu-sel4/system.mk",
       " M tools/indexer_state.json",
-      " M tools/prompts_log.jsonl"
+      " M tools/prompts_log.jsonl",
+      "?? projects/gnu-sel4/apps/man/",
+      "?? projects/gnu-sel4/apps/mol/",
+      "?? projects/gnu-sel4/apps/moltest/",
+      "?? projects/gnu-sel4/rootfs/usr/share/man/"
     ]
   },
   "build": {
@@ -56,9 +68,10 @@
   "tests": {
     "status": "ok",
     "summary": [
-      "PASS: 46 tests, 0 failures (29 s)"
+      "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
+      "PASS: 47 tests, 0 failures (30 s)"
     ],
-    "updated_at": "2026-12-04T18:38:20.472444+00:00"
+    "updated_at": "2026-12-04T19:08:24.548857+00:00"
   },
   "dependencies": {
     "projects/gnu-sel4/apps/asynctest/asynctest.c": [
@@ -78,7 +91,11 @@
       "unistd.h",
       "errno.h",
       "sys/socket.h",
+      "sys/stat.h",
+      "sys/utsname.h",
       "sys/wait.h",
+      "signal.h",
+      "string.h",
       "sel4posix/cap.h"
     ],
     "projects/gnu-sel4/apps/filetest/filetest.c": [
@@ -135,6 +152,11 @@
       "unistd.h",
       "sys/wait.h"
     ],
+    "projects/gnu-sel4/apps/man/man.c": [
+      "stdio.h",
+      "string.h",
+      "dirent.h"
+    ],
     "projects/gnu-sel4/apps/mmaptest/mmaptest.c": [
       "dirent.h",
       "errno.h",
@@ -144,6 +166,28 @@
       "sys/mman.h",
       "sys/stat.h",
       "unistd.h"
+    ],
+    "projects/gnu-sel4/apps/mol/mol.c": [
+      "stdio.h",
+      "stdlib.h",
+      "string.h",
+      "stdint.h",
+      "errno.h",
+      "fcntl.h",
+      "unistd.h",
+      "dirent.h",
+      "signal.h",
+      "sys/stat.h",
+      "sys/wait.h",
+      "sys/resource.h",
+      "sel4posix/cap.h"
+    ],
+    "projects/gnu-sel4/apps/moltest/moltest.c": [
+      "stdio.h",
+      "stdlib.h",
+      "string.h",
+      "unistd.h",
+      "sys/wait.h"
     ],
     "projects/gnu-sel4/apps/mount/mount.c": [
       "errno.h",
@@ -643,21 +687,6 @@
   },
   "recent_prompts": [
     {
-      "ts": "2026-12-04T06:01:53.518501+00:00",
-      "phase": "post",
-      "prompt": "Hito 0 completed"
-    },
-    {
-      "ts": "2026-12-04T06:03:20.812944+00:00",
-      "phase": "pre",
-      "prompt": "Hito 1: design pthreads (clone, futex, TLS, threadtest)"
-    },
-    {
-      "ts": "2026-12-04T06:27:03.188750+00:00",
-      "phase": "post",
-      "prompt": "Hito 1 completed: pthreads (clone, futex, TLS, threadtest)"
-    },
-    {
       "ts": "2026-12-04T06:31:30.849052+00:00",
       "phase": "pre",
       "prompt": "Hito 2: mmap of files (MAP_PRIVATE) and tmpfs in RAM"
@@ -716,6 +745,21 @@
       "ts": "2026-12-04T18:38:20.471715+00:00",
       "phase": "post",
       "prompt": "Nivel 4 completed: zero-user-copy sendfile from fs_cache/tmpfs to netstack"
+    },
+    {
+      "ts": "2026-12-04T18:51:08.836265+00:00",
+      "phase": "post",
+      "prompt": "molcajete Fase M1 completed: CAP_OP_JAIL (root, cid, uts_name isolation)"
+    },
+    {
+      "ts": "2026-12-04T19:02:57.811838+00:00",
+      "phase": "post",
+      "prompt": "molcajete Fase M2 completed: mol CLI + docker/podman aliases + moltest"
+    },
+    {
+      "ts": "2026-12-04T19:08:24.547838+00:00",
+      "phase": "post",
+      "prompt": "Add /bin/man, /usr/share/man/*.txt manual pages, and --help flags"
     }
   ],
   "files": [
@@ -811,9 +855,9 @@
     },
     {
       "path": "projects/gnu-sel4/apps/captest/captest.c",
-      "lines": 64,
+      "lines": 98,
       "over_500": false,
-      "bytes": 2266,
+      "bytes": 3638,
       "functions": [
         "main",
         "close",
@@ -821,7 +865,9 @@
         "_exit",
         "waitpid",
         "CHECK",
-        "unlink"
+        "unlink",
+        "mkdir",
+        "rmdir"
       ],
       "variables": [
         "failures"
@@ -833,7 +879,11 @@
         "unistd.h",
         "errno.h",
         "sys/socket.h",
+        "sys/stat.h",
+        "sys/utsname.h",
         "sys/wait.h",
+        "signal.h",
+        "string.h",
         "sel4posix/cap.h"
       ]
     },
@@ -1012,6 +1062,29 @@
       ]
     },
     {
+      "path": "projects/gnu-sel4/apps/man/man.c",
+      "lines": 65,
+      "over_500": false,
+      "bytes": 2116,
+      "functions": [
+        "resolve_alias",
+        "list_topics",
+        "memcpy",
+        "printf",
+        "closedir",
+        "puts",
+        "main",
+        "snprintf",
+        "fclose"
+      ],
+      "variables": [],
+      "depends_on": [
+        "stdio.h",
+        "string.h",
+        "dirent.h"
+      ]
+    },
+    {
       "path": "projects/gnu-sel4/apps/mmaptest/mmaptest.c",
       "lines": 87,
       "over_500": false,
@@ -1035,6 +1108,88 @@
         "sys/mman.h",
         "sys/stat.h",
         "unistd.h"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/mol/mol.c",
+      "lines": 438,
+      "over_500": false,
+      "bytes": 15735,
+      "functions": [
+        "molcajete",
+        "snprintf",
+        "copy_file",
+        "close",
+        "chmod",
+        "copy_tree",
+        "closedir",
+        "unlink",
+        "symlink",
+        "rm_rf",
+        "rmdir",
+        "next_cid",
+        "lseek",
+        "ftruncate",
+        "write",
+        "parse_bytes",
+        "cmd_init",
+        "printf",
+        "cmd_images",
+        "read_meta",
+        "fclose",
+        "cmd_run",
+        "setrlimit",
+        "execv",
+        "perror",
+        "_exit",
+        "waitpid",
+        "WIFEXITED",
+        "cmd_ps",
+        "cmd_logs",
+        "cmd_stop",
+        "cmd_rm",
+        "kill",
+        "cmd_exec",
+        "usage",
+        "main",
+        "fprintf"
+      ],
+      "variables": [],
+      "depends_on": [
+        "stdio.h",
+        "stdlib.h",
+        "string.h",
+        "stdint.h",
+        "errno.h",
+        "fcntl.h",
+        "unistd.h",
+        "dirent.h",
+        "signal.h",
+        "sys/stat.h",
+        "sys/wait.h",
+        "sys/resource.h",
+        "sel4posix/cap.h"
+      ]
+    },
+    {
+      "path": "projects/gnu-sel4/apps/moltest/moltest.c",
+      "lines": 41,
+      "over_500": false,
+      "bytes": 1855,
+      "functions": [
+        "run_sh",
+        "main",
+        "CHECK"
+      ],
+      "variables": [
+        "failures"
+      ],
+      "depends_on": [
+        "stdio.h",
+        "stdlib.h",
+        "string.h",
+        "unistd.h",
+        "sys/wait.h"
       ]
     },
     {
@@ -1158,9 +1313,9 @@
     },
     {
       "path": "projects/gnu-sel4/apps/perfstat/perfstat.c",
-      "lines": 88,
+      "lines": 94,
       "over_500": false,
-      "bytes": 2993,
+      "bytes": 3331,
       "functions": [
         "load",
         "fclose",
@@ -1579,15 +1734,16 @@
     },
     {
       "path": "projects/gnu-sel4/include/sel4posix/cap.h",
-      "lines": 47,
+      "lines": 51,
       "over_500": false,
-      "bytes": 1405,
+      "bytes": 1649,
       "functions": [
         "sel4_cap_enter",
         "sel4_cap_unveil",
         "sel4_cap_lock",
         "sel4_cap_reserve",
-        "sel4_cap_query"
+        "sel4_cap_query",
+        "sel4_cap_jail"
       ],
       "variables": [],
       "depends_on": [
@@ -2268,9 +2424,9 @@
     },
     {
       "path": "projects/gnu-sel4/rootfs/etc/tests.sh",
-      "lines": 250,
+      "lines": 251,
       "over_500": false,
-      "bytes": 18625,
+      "bytes": 18651,
       "functions": [],
       "variables": [],
       "depends_on": []
@@ -2332,9 +2488,9 @@
     },
     {
       "path": "projects/gnu-sel4/runtime/syscall.c",
-      "lines": 1588,
+      "lines": 1589,
       "over_500": true,
-      "bytes": 65061,
+      "bytes": 65133,
       "functions": [
         "__attribute__",
         "void",
@@ -2487,9 +2643,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/cap.c",
-      "lines": 142,
+      "lines": 181,
       "over_500": false,
-      "bytes": 4704,
+      "bytes": 6500,
       "functions": [
         "restriction",
         "cap_fork",
@@ -2776,7 +2932,7 @@
       "path": "projects/gnu-sel4/server/posix_server.c",
       "lines": 239,
       "over_500": false,
-      "bytes": 9024,
+      "bytes": 9066,
       "functions": [
         "copy_str",
         "sys_uname",
@@ -2819,9 +2975,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/proc.c",
-      "lines": 1466,
+      "lines": 1467,
       "over_500": true,
-      "bytes": 55494,
+      "bytes": 55548,
       "functions": [
         "TCB",
         "proc_by_slot",
@@ -2902,7 +3058,7 @@
       "path": "projects/gnu-sel4/server/procfs.c",
       "lines": 454,
       "over_500": false,
-      "bytes": 17992,
+      "bytes": 18081,
       "functions": [
         "procfs_account",
         "account_all",
@@ -2939,9 +3095,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/server.h",
-      "lines": 364,
+      "lines": 367,
       "over_500": false,
-      "bytes": 17166,
+      "bytes": 17404,
       "functions": [
         "proc_init",
         "proc_start_init",
@@ -3128,9 +3284,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.c",
-      "lines": 1672,
+      "lines": 1696,
       "over_500": true,
-      "bytes": 68172,
+      "bytes": 69290,
       "functions": [
         "fd_get",
         "ofile_alloc",
@@ -3431,7 +3587,7 @@
       "path": "projects/gnu-sel4/system.mk",
       "lines": 470,
       "over_500": false,
-      "bytes": 25118,
+      "bytes": 25260,
       "functions": [],
       "variables": [
         "SUPPORTED_BOARDS",

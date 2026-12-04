@@ -148,6 +148,9 @@ struct proc {
     struct { char path[128]; uint8_t perms; } cap_rules[16];
     uint64_t mem_reserve_pages;
     bool prio_reserved;
+    uint32_t cid;                   /* molcajete container ID (0 = host) */
+    char root[128];                 /* container root path (empty = "/") */
+    char uts_name[65];              /* per-container hostname (empty = "gnu-sel4") */
 
     /* job control: stopped by SIGSTOP/SIGTSTP/SIGTTIN/SIGTTOU until SIGCONT (proc.c) */
     bool stopped;

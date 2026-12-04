@@ -159,7 +159,7 @@ SBIN_APPS = init poweroff $(E2FS_PROGS)
 SBIN_LINKS := reboot:poweroff halt:poweroff fsck.ext2:e2fsck mkfs.ext2:mke2fs
 SETUID_APPS := passwd sudo
 ifeq ($(PROFILE),cloud)
-APPS := init poweroff mount netcfg login passwd
+APPS := init poweroff mount netcfg login passwd mol man
 else
 APPS := $(notdir $(wildcard $(POSIX)/apps/*))
 endif
@@ -305,15 +305,15 @@ licenses/.built: $(foreach l,$(LICENSE_FILES),$(lastword $(subst :, ,$(l))))
 	touch $@
 
 ifeq ($(PROFILE),cloud)
-DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc
-LINKS := sh:dash zsh:dash ssh:dropbearmulti dbclient:dropbearmulti scp:dropbearmulti dropbearkey:dropbearmulti dropbear:dropbearmulti
+DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc $(POSIX)/rootfs/usr/share/man:/usr/share/man
+LINKS := sh:dash zsh:dash docker:mol podman:mol ssh:dropbearmulti dbclient:dropbearmulti scp:dropbearmulti dropbearkey:dropbearmulti dropbear:dropbearmulti
 TERMINFO :=
 else
-DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc \
+DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc $(POSIX)/rootfs/usr/share/man:/usr/share/man \
 	      zsh/inst/usr/share/zsh:/usr/share/zsh vim/runtime-min:/usr/share/vim/vim92 curl/ssl:/etc/ssl/certs \
 	      $(SYSROOT)/include:/usr/include $(SYSROOT)/lib:/usr/lib \
 	      licenses:/usr/share/licenses
-LINKS := sh:dash vi:vim chpasswd:passwd \
+LINKS := sh:dash vi:vim chpasswd:passwd docker:mol podman:mol \
 	 clang++:clang cc:sel4-cc gcc:sel4-cc c++:sel4-c++ g++:sel4-c++ ld.lld:lld ld:lld \
 	 ssh:dropbearmulti dbclient:dropbearmulti scp:dropbearmulti dropbearkey:dropbearmulti dropbear:dropbearmulti
 TERMINFO := x/xterm x/xterm-256color x/xterm-color v/vt100 v/vt102 v/vt220 l/linux s/screen s/screen-256color d/dumb a/ansi

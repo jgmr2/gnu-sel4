@@ -1,0 +1,20 @@
+NETCFG(8)                   Manual de GNU/seL4                   NETCFG(8)
+
+NOMBRE
+    netcfg — Configuración de red (FreeBSD F-Stack en netstack.elf)
+
+USO
+    netcfg
+        Muestra estado actual, IP, gateway, DNS y lease DHCP.
+    netcfg dhcp
+        Solicita dirección por DHCP.
+    netcfg static IP/PREFIX [gateway IP] [dns IP [IP]]
+        Configura IP estática.
+    netcfg apply
+        Aplica /etc/netcfg.conf (ejecutado al arranque por s6-rc).
+
+ARCHIVOS
+    /etc/netcfg.conf   Configuración persistente
+    /etc/resolv.conf   Servidores DNS activos
+    /proc/net/dhcp     Estado detallado de red
+    /etc/dropbear      Llaves de servidor SSH (puerto 22)

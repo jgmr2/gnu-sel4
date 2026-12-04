@@ -25,6 +25,7 @@
 #define CAP_OP_LOCK        2
 #define CAP_OP_RESERVE     3
 #define CAP_OP_QUERY       4
+#define CAP_OP_JAIL        5
 
 #ifndef SEL4_SERVER
 #include <unistd.h>
@@ -42,5 +43,8 @@ static inline long sel4_cap_reserve(uint64_t mem_bytes, int prio_high) {
 }
 static inline long sel4_cap_query(void) {
     return syscall(POSIX_SYS_CAP, CAP_OP_QUERY, 0, 0, 0);
+}
+static inline long sel4_cap_jail(const char *root, uint32_t cid, const char *hostname, uint64_t keep_mask) {
+    return syscall(POSIX_SYS_CAP, CAP_OP_JAIL, (long)root, (long)cid, (long)hostname, (long)keep_mask);
 }
 #endif

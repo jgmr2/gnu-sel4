@@ -1,0 +1,27 @@
+GNU-SEL4(7)                 Manual de GNU/seL4                 GNU-SEL4(7)
+
+NOMBRE
+    gnu-sel4 — Sistema operativo POSIX sobre microkernel seL4 + Microkit
+
+ARQUITECTURA
+    Kernel seL4 (ring 0):
+      Solo scheduling MCS, memoria física (untypeds/páginas) e IPC.
+    Servidores aislados (ring 3, Microkit + sDDF):
+      posix_server.elf  Capa POSIX (procesos, hilos, VFS, señales, caps)
+      fs_ext2.elf       Sistema de archivos ext2 con caché write-back
+      netstack.elf      Pila TCP/IP FreeBSD (F-Stack) + DHCP/DNS
+      drivers sDDF      virtio-blk, virtio-net, serial COM1, HPET
+
+RUTAS CLAVE
+    /ram        tmpfs en RAM (rápido, efímero, hasta 4 MiB por archivo)
+    /proc       procfs virtual (/proc/perf, /proc/log, /proc/mounts)
+    /dev        consola, ptys (/dev/ptmx), /dev/null, /dev/zero, /dev/urandom
+    /etc/s6-rc  servicios supervisados por s6-svscan (net, sshd)
+    /var/lib/mol  imágenes locales de contenedores molcajete
+
+VER TAMBIÉN
+    man mol      Contenedores nativos (aliases: docker, podman)
+    man cap      Capacidades Capsicum/unveil y reservas MCS/RAM
+    man sel4-cc  Compilación nativa C/C++ (cc, gcc, c++, clang)
+    man netcfg   Red, DHCP y SSH
+    man perfstat Perfilado y logs JSON
