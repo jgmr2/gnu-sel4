@@ -273,6 +273,7 @@ uint64_t mem_slot_consumed_us(int s);      /* CPU consumed since the last query 
 uint32_t mem_kframe_alloc(void);
 void *mem_kframe_ptr(uint32_t frame);
 void mem_kframe_free(uint32_t frame);
+bool mem_map_kframe(int s, uintptr_t v, uint32_t frame, bool write);
 
 /* procfs.c: virtual /proc (for procps: ps, top, free, uptime...) */
 enum { PROCFS_NONE, PROCFS_DIR, PROCFS_FILE, PROCFS_LINK };

@@ -34,3 +34,4 @@
 {"ts": "2026-12-04T18:51:08.836265+00:00", "phase": "post", "prompt": "molcajete Fase M1 completed: CAP_OP_JAIL (root, cid, uts_name isolation)"}
 {"ts": "2026-12-04T19:02:57.811838+00:00", "phase": "post", "prompt": "molcajete Fase M2 completed: mol CLI + docker/podman aliases + moltest"}
 {"ts": "2026-12-04T19:08:24.547838+00:00", "phase": "post", "prompt": "Add /bin/man, /usr/share/man/*.txt manual pages, and --help flags"}
+{"ts": "2026-12-04T19:40:45.604153+00:00", "phase": "post", "prompt": "Fase B1 completed: MAP_SHARED on tmpfs (/ram) + full 7-test benchmark vs Alpine"}

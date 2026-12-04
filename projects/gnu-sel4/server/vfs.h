@@ -260,3 +260,4 @@ long tmpfs_chmod(const char *abs, uint32_t mode);
 long tmpfs_chown_ino(uint32_t ino, uint32_t uid, uint32_t gid);
 long tmpfs_chown(const char *abs, bool follow, uint32_t uid, uint32_t gid);
 long tmpfs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size);
+long tmpfs_mmap(uint32_t ino, int slot, uintptr_t vaddr, size_t len, uint64_t off, bool write);

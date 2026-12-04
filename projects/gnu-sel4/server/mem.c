@@ -391,9 +391,40 @@ static void shared_unmap(uint32_t entry)
     arch_page_unmap(c);
     seL4_CNode_Delete(CN(c));
     if (nfree_pairs < sizeof free_pairs / sizeof *free_pairs) free_pairs[nfree_pairs++] = pair;
-    int id = pair_meta[pair >> 1] >> 20;
-    shms[id].maps--;
-    shm_maybe_free(id);
+    uint32_t meta = pair_meta[pair >> 1];
+    if (meta != 0x80000000U) {
+        int id = meta >> 20;
+        shms[id].maps--;
+        shm_maybe_free(id);
+    }
+}
+
+bool mem_map_kframe(int s, uintptr_t v, uint32_t frame, bool write)
+{
+    struct slot *sl = &slots[s];
+    uint32_t *l = leaf(sl, v, true);
+    if (!frame || !l) return false;
+    uint32_t *e = &l[(v >> 12) & 1023];
+    if (*e) return false;
+    seL4_CPtr c;
+    if (nfree_pairs) {
+        uint32_t x = free_pairs[--nfree_pairs];
+        c = CAP_PTR(x);
+    } else {
+        if (cur_used & 1) cur_used++;
+        c = cslots(2);
+        if (!c) return false;
+    }
+    seL4_CPtr master = CAP_PTR(frame);
+    if (seL4_CNode_Copy(CN(c), CN(master), seL4_AllRights) ||
+        !map_frame(c, sl->vspace, v, write ? seL4_ReadWrite : seL4_CanRead)) {
+        seL4_CNode_Delete(CN(c));
+        if (nfree_pairs < sizeof free_pairs / sizeof *free_pairs) free_pairs[nfree_pairs++] = CAP_IDX(c);
+        return false;
+    }
+    pair_meta[CAP_IDX(c) >> 1] = 0x80000000U;
+    *e = SHARED | (write ? 0 : SHARED_RO) | CAP_IDX(c);
+    return true;
 }
 
 /* mmap(MAP_SHARED) of a memfd: [vaddr, vaddr + len) <- pages from off */

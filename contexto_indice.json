@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T19:08:49.420226+00:00",
+  "generated_at": "2026-12-04T19:41:07.798312+00:00",
   "phase": "post",
   "rules": {
     "max_lines_per_file": 500,
@@ -14,7 +14,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/mem.c",
-        "lines": 787
+        "lines": 818
       },
       {
         "path": "projects/gnu-sel4/server/proc.c",
@@ -26,7 +26,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/vfs.c",
-        "lines": 1696
+        "lines": 1697
       }
     ]
   },
@@ -36,27 +36,17 @@
   },
   "git": {
     "branch": "cloud",
-    "last_commit": "ae334b6 cloud: Nivel 4 (zero-user-copy sendfile from fs_cache/tmpfs to netstack) [skip ci]",
+    "last_commit": "c03cbb3 cloud: mol exec -it support and root privilege message [skip ci]",
     "changed_files": [
       "M contexto_indice.json",
-      " M projects/gnu-sel4/apps/captest/captest.c",
-      " M projects/gnu-sel4/apps/perfstat/perfstat.c",
-      " M projects/gnu-sel4/include/sel4posix/cap.h",
-      " M projects/gnu-sel4/rootfs/etc/tests.sh",
-      " M projects/gnu-sel4/runtime/syscall.c",
-      " M projects/gnu-sel4/server/cap.c",
-      " M projects/gnu-sel4/server/posix_server.c",
-      " M projects/gnu-sel4/server/proc.c",
-      " M projects/gnu-sel4/server/procfs.c",
+      " M projects/gnu-sel4/apps/mmaptest/mmaptest.c",
+      " M projects/gnu-sel4/server/mem.c",
       " M projects/gnu-sel4/server/server.h",
+      " M projects/gnu-sel4/server/tmpfs.c",
       " M projects/gnu-sel4/server/vfs.c",
-      " M projects/gnu-sel4/system.mk",
+      " M projects/gnu-sel4/server/vfs.h",
       " M tools/indexer_state.json",
-      " M tools/prompts_log.jsonl",
-      "?? projects/gnu-sel4/apps/man/",
-      "?? projects/gnu-sel4/apps/mol/",
-      "?? projects/gnu-sel4/apps/moltest/",
-      "?? projects/gnu-sel4/rootfs/usr/share/man/"
+      " M tools/prompts_log.jsonl"
     ]
   },
   "build": {
@@ -69,9 +59,9 @@
     "status": "ok",
     "summary": [
       "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
-      "PASS: 47 tests, 0 failures (30 s)"
+      "PASS: 47 tests, 0 failures (25 s)"
     ],
-    "updated_at": "2026-12-04T19:08:24.548857+00:00"
+    "updated_at": "2026-12-04T19:40:45.605185+00:00"
   },
   "dependencies": {
     "projects/gnu-sel4/apps/asynctest/asynctest.c": [
@@ -687,11 +677,6 @@
   },
   "recent_prompts": [
     {
-      "ts": "2026-12-04T06:31:30.849052+00:00",
-      "phase": "pre",
-      "prompt": "Hito 2: mmap of files (MAP_PRIVATE) and tmpfs in RAM"
-    },
-    {
       "ts": "2026-12-04T06:36:31.444262+00:00",
       "phase": "post",
       "prompt": "Hito 2 completed: file mmap (MAP_PRIVATE) and tmpfs (/ram)"
@@ -760,6 +745,11 @@
       "ts": "2026-12-04T19:08:24.547838+00:00",
       "phase": "post",
       "prompt": "Add /bin/man, /usr/share/man/*.txt manual pages, and --help flags"
+    },
+    {
+      "ts": "2026-12-04T19:40:45.604153+00:00",
+      "phase": "post",
+      "prompt": "Fase B1 completed: MAP_SHARED on tmpfs (/ram) + full 7-test benchmark vs Alpine"
     }
   ],
   "files": [
@@ -1086,9 +1076,9 @@
     },
     {
       "path": "projects/gnu-sel4/apps/mmaptest/mmaptest.c",
-      "lines": 87,
+      "lines": 99,
       "over_500": false,
-      "bytes": 3463,
+      "bytes": 4086,
       "functions": [
         "main",
         "CHECK",
@@ -1096,6 +1086,7 @@
         "memcpy",
         "close",
         "closedir",
+        "unlink",
         "printf"
       ],
       "variables": [],
@@ -1112,9 +1103,9 @@
     },
     {
       "path": "projects/gnu-sel4/apps/mol/mol.c",
-      "lines": 438,
+      "lines": 450,
       "over_500": false,
-      "bytes": 15735,
+      "bytes": 16456,
       "functions": [
         "molcajete",
         "snprintf",
@@ -2769,9 +2760,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/mem.c",
-      "lines": 787,
+      "lines": 818,
       "over_500": true,
-      "bytes": 30185,
+      "bytes": 31194,
       "functions": [
         "ut_retype",
         "new_cnode",
@@ -2808,6 +2799,7 @@
         "shared_unmap",
         "arch_page_unmap",
         "seL4_CNode_Delete",
+        "mem_map_kframe",
         "mem_shm_map",
         "mem_free_range",
         "mem_slot_pages",
@@ -2831,8 +2823,7 @@
         "slot_make_thread",
         "mem_thread_free",
         "seL4_TCB_SetSpace",
-        "seL4_TCB_SetIPCBuffer",
-        "mem_total"
+        "seL4_TCB_SetIPCBuffer"
       ],
       "variables": [
         "next_root",
@@ -3095,9 +3086,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/server.h",
-      "lines": 367,
+      "lines": 368,
       "over_500": false,
-      "bytes": 17404,
+      "bytes": 17473,
       "functions": [
         "proc_init",
         "proc_start_init",
@@ -3173,9 +3164,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/tmpfs.c",
-      "lines": 448,
+      "lines": 472,
       "over_500": false,
-      "bytes": 15229,
+      "bytes": 16361,
       "functions": [
         "find_slash",
         "tmpfs_init",
@@ -3195,6 +3186,8 @@
         "tmpfs_stat_ino",
         "tmpfs_stat",
         "tmpfs_lookup",
+        "tmpfs_mmap",
+        "mem_free_range",
         "put_tmp_dirent",
         "tmpfs_getdents",
         "tmpfs_mkdir",
@@ -3284,9 +3277,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.c",
-      "lines": 1696,
+      "lines": 1697,
       "over_500": true,
-      "bytes": 69290,
+      "bytes": 69396,
       "functions": [
         "fd_get",
         "ofile_alloc",
@@ -3363,9 +3356,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/vfs.h",
-      "lines": 263,
+      "lines": 264,
       "over_500": false,
-      "bytes": 10088,
+      "bytes": 10184,
       "functions": [
         "is_tmpfs",
         "is_proc",

@@ -72,7 +72,19 @@ int main(void)
     CHECK(unlink("/ram/sub/moved.dat") == 0, "unlink file");
     CHECK(rmdir("/ram/sub") == 0, "rmdir /ram/sub");
 
-    /* 5. mmap(MAP_PRIVATE) on ext2 file (/etc/hosts) */
+    /* 5. mmap(MAP_SHARED) on tmpfs (/ram) */
+    int sfd = open("/ram/shared_test.dat", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    CHECK(sfd >= 0 && ftruncate(sfd, 4096) == 0, "create /ram/shared_test.dat");
+    char *sm = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    CHECK(sm != MAP_FAILED, "mmap MAP_SHARED on tmpfs");
+    memcpy(sm, "SHARED_TMPFS", 12);
+    CHECK(munmap(sm, 4096) == 0, "munmap MAP_SHARED");
+    char rbuf[16] = {0};
+    CHECK(pread(sfd, rbuf, 12, 0) == 12 && memcmp(rbuf, "SHARED_TMPFS", 12) == 0, "MAP_SHARED visible via pread");
+    close(sfd);
+    unlink("/ram/shared_test.dat");
+
+    /* 6. mmap(MAP_PRIVATE) on ext2 file (/etc/hosts) */
     int efd = open("/etc/hosts", O_RDONLY);
     CHECK(efd >= 0, "open /etc/hosts");
     CHECK(fstat(efd, &st) == 0 && st.st_size > 0, "stat /etc/hosts");

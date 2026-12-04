@@ -1437,10 +1437,11 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         if (fd < 0) ofile_release(of);
         return fd;
     }
-    case __NR_mmap:                                    /* shared memfd; the runtime does the rest */
+    case __NR_mmap:                                    /* shared memfd or tmpfs; the runtime does the rest */
         f = fd_get(a5);
         if (!f) return -EBADF;
         if (!(a4 & 1)) return -ENODEV;                 /* MAP_SHARED */
+        if (f->type == OF_TMPFILE) return tmpfs_mmap(f->ino, cur->mem_slot, a1, a2, a6, a3 & 2);
         if (f->type != OF_SHM) return -ENODEV;
         return mem_shm_map(cur->mem_slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */
     case __NR_flock:                                   /* file locks: a single user, accepted */

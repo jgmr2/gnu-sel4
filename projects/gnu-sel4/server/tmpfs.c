@@ -275,6 +275,30 @@ long tmpfs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size)
     return id;
 }
 
+long tmpfs_mmap(uint32_t ino, int slot, uintptr_t vaddr, size_t len, uint64_t off, bool write)
+{
+    if (ino >= NTMP_NODES || !nodes[ino].used || (nodes[ino].mode & S_IFMT) != S_IFREG) return -ENODEV;
+    if ((vaddr | off) & 0xfff) return -EINVAL;
+    if (vaddr < PROC_MMAP_BASE || vaddr + len > PROC_MMAP_BASE + PROC_MMAP_SIZE) return -ENOMEM;
+    struct tmp_node *n = &nodes[ino];
+    uint32_t first = (uint32_t)(off / 4096), npages = (uint32_t)((len + 4095) / 4096);
+    uint32_t max_pg = (uint32_t)((n->size + 4095) / 4096);
+    if (first + npages > max_pg || first + npages > NTMP_PAGES) return -ENXIO;
+    mem_free_range(slot, vaddr, (size_t)npages * 4096);
+    for (uint32_t i = 0; i < npages; i++) {
+        uint32_t pg = first + i;
+        if (!n->pages[pg]) {
+            n->pages[pg] = mem_kframe_alloc();
+            if (!n->pages[pg]) { mem_free_range(slot, vaddr, (size_t)i * 4096); return -ENOMEM; }
+        }
+        if (!mem_map_kframe(slot, vaddr + (uintptr_t)i * 4096, n->pages[pg], write)) {
+            mem_free_range(slot, vaddr, (size_t)i * 4096);
+            return -ENOMEM;
+        }
+    }
+    return 0;
+}
+
 static size_t put_tmp_dirent(char *dst, size_t room, uint64_t ino, uint64_t next, int type, const char *name)
 {
     size_t nl = strlen(name), reclen = (19 + nl + 1 + 7) & ~7UL;
