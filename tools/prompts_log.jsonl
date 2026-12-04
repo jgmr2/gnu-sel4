@@ -27,3 +27,5 @@
 {"ts": "2026-12-04T08:10:26.122472+00:00", "phase": "post", "prompt": "Hito 3b completed: native clang + lld on GNU/seL4"}
 {"ts": "2026-12-04T17:02:42.638315+00:00", "phase": "post", "prompt": "Hito 4 completed: PROFILE=cloud (<10 MB) + GRUB2 cloud.img + GCP tarball"}
 {"ts": "2026-12-04T17:43:03.899609+00:00", "phase": "post", "prompt": "Silence timer_ticker periodic log and wire native cc/gcc/c++/g++ wrappers"}
+{"ts": "2026-12-04T17:53:13.564318+00:00", "phase": "post", "prompt": "Nivel 1 completed: BLK_REQ_FLUSH in fs_ext2 + RO_ROOT=1 immutable root option"}
+{"ts": "2026-12-04T18:03:16.966619+00:00", "phase": "post", "prompt": "Nivel 2 completed: zero-copy POSIX_SYS_VFORK for posix_spawn and clang"}

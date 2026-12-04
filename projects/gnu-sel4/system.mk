@@ -436,6 +436,9 @@ install.stamp: $(DISK) $(SKARNET_BUILT) $(BINS) $(foreach b,$(EXTRA_BINS),$(firs
 	    echo "sif /bin/sel4-c++ mode 0100755"; \
 	  fi; \
 	  echo "rm /etc/mtab"; echo "symlink /etc/mtab /proc/mounts"; \
+	  if [ "$(RO_ROOT)" = 1 ]; then \
+	    echo "rm /etc/ro-root"; echo "write /dev/null /etc/ro-root"; echo "sif /etc/ro-root mode 0100644"; \
+	  fi; \
 	  for i in $(INITFILES); do f=$${i%%:*}; \
 	    if debugfs -R "stat /$$f" part.img 2>&1 | grep -q "not found"; then \
 	      echo "write $(POSIX)/rootfs/$$f /$$f"; fi; \

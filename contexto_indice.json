@@ -1,16 +1,16 @@
 {
-  "generated_at": "2026-12-04T17:43:22.602853+00:00",
+  "generated_at": "2026-12-04T18:03:42.948676+00:00",
   "phase": "post",
   "rules": {
     "max_lines_per_file": 500,
     "violations": [
       {
         "path": "projects/gnu-sel4/fs/ext2/fs_ext2.c",
-        "lines": 2325
+        "lines": 2338
       },
       {
         "path": "projects/gnu-sel4/runtime/syscall.c",
-        "lines": 1548
+        "lines": 1579
       },
       {
         "path": "projects/gnu-sel4/server/mem.c",
@@ -18,7 +18,7 @@
       },
       {
         "path": "projects/gnu-sel4/server/proc.c",
-        "lines": 1331
+        "lines": 1445
       },
       {
         "path": "projects/gnu-sel4/server/tty.c",
@@ -36,13 +36,18 @@
   },
   "git": {
     "branch": "cloud",
-    "last_commit": "c7474ae cloud: prune legacy targets and complete Hito 0-4 (pthreads, tmpfs/mmap, libc++, native clang/lld, PROFILE=cloud GRUB2/GCP)",
+    "last_commit": "43b132b cloud: silence timer_ticker periodic log and wire native cc/gcc/c++/g++ wrappers",
     "changed_files": [
-      "M projects/gnu-sel4/rootfs/bin/sel4-cc",
+      "M contexto_indice.json",
+      " M projects/gnu-sel4/fs/ext2/fs_ext2.c",
+      " M projects/gnu-sel4/include/sel4posix/protocol.h",
+      " M projects/gnu-sel4/rootfs/etc/rc",
+      " M projects/gnu-sel4/runtime/syscall.c",
+      " M projects/gnu-sel4/server/proc.c",
+      " M projects/gnu-sel4/server/server.h",
       " M projects/gnu-sel4/system.mk",
-      " M projects/gnu-sel4/timer/ticker.c",
-      " M tools/prompts_log.jsonl",
-      "?? projects/gnu-sel4/rootfs/bin/sel4-c++"
+      " M tools/indexer_state.json",
+      " M tools/prompts_log.jsonl"
     ]
   },
   "build": {
@@ -54,9 +59,10 @@
   "tests": {
     "status": "ok",
     "summary": [
-      "PASS: 45 tests, 0 failures (25 s)"
+      "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
+      "PASS: 45 tests, 0 failures (29 s)"
     ],
-    "updated_at": "2026-12-04T08:10:26.123328+00:00"
+    "updated_at": "2026-12-04T18:03:16.967659+00:00"
   },
   "dependencies": {
     "projects/gnu-sel4/apps/asynctest/asynctest.c": [
@@ -621,16 +627,6 @@
   },
   "recent_prompts": [
     {
-      "ts": "2026-12-04T05:27:41.433515+00:00",
-      "phase": "post",
-      "prompt": "Cloud-Dev Phase 1 cleanup and x86_64 verification"
-    },
-    {
-      "ts": "2026-12-04T05:37:45.318995+00:00",
-      "phase": "pre",
-      "prompt": "Optimize binary sizes with gc-sections, strip, and release check"
-    },
-    {
       "ts": "2026-12-04T05:50:34.228656+00:00",
       "phase": "post",
       "prompt": "Size optimization build completed"
@@ -694,6 +690,16 @@
       "ts": "2026-12-04T17:43:03.899609+00:00",
       "phase": "post",
       "prompt": "Silence timer_ticker periodic log and wire native cc/gcc/c++/g++ wrappers"
+    },
+    {
+      "ts": "2026-12-04T17:53:13.564318+00:00",
+      "phase": "post",
+      "prompt": "Nivel 1 completed: BLK_REQ_FLUSH in fs_ext2 + RO_ROOT=1 immutable root option"
+    },
+    {
+      "ts": "2026-12-04T18:03:16.966619+00:00",
+      "phase": "post",
+      "prompt": "Nivel 2 completed: zero-copy POSIX_SYS_VFORK for posix_spawn and clang"
     }
   ],
   "files": [
@@ -1422,9 +1428,9 @@
     },
     {
       "path": "projects/gnu-sel4/fs/ext2/fs_ext2.c",
-      "lines": 2325,
+      "lines": 2338,
       "over_500": true,
-      "bytes": 89672,
+      "bytes": 89932,
       "functions": [
         "wasmkit_now_ns",
         "tsc",
@@ -1443,6 +1449,7 @@
         "batch_begin",
         "batch_add",
         "batch_end",
+        "blk_flush_disk",
         "blk_io",
         "bg_response",
         "ra_response",
@@ -1484,8 +1491,7 @@
         "bitmap_free",
         "alloc_block",
         "alloc_zeroed_block",
-        "free_block",
-        "inode_group"
+        "free_block"
       ],
       "variables": [
         "clk_epoch",
@@ -1562,9 +1568,9 @@
     },
     {
       "path": "projects/gnu-sel4/include/sel4posix/protocol.h",
-      "lines": 65,
+      "lines": 66,
       "over_500": false,
-      "bytes": 3141,
+      "bytes": 3170,
       "functions": [],
       "variables": [],
       "depends_on": []
@@ -2263,9 +2269,9 @@
     },
     {
       "path": "projects/gnu-sel4/runtime/syscall.c",
-      "lines": 1548,
+      "lines": 1579,
       "over_500": true,
-      "bytes": 63488,
+      "bytes": 64683,
       "functions": [
         "__attribute__",
         "void",
@@ -2329,6 +2335,7 @@
         "get_fs_base"
       ],
       "variables": [
+        "__vfork_buf",
         "brk_cur",
         "my_pid",
         "__posix_in_call",
@@ -2725,9 +2732,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/proc.c",
-      "lines": 1331,
+      "lines": 1445,
       "over_500": true,
-      "bytes": 50785,
+      "bytes": 54523,
       "functions": [
         "TCB",
         "proc_by_slot",
@@ -2748,6 +2755,7 @@
         "vfs_owner",
         "load_program",
         "mem_free_all",
+        "mem_thread_free",
         "proc_exit",
         "vfs_close_cloexec",
         "cred_exec",
@@ -2757,10 +2765,12 @@
         "cred_copy",
         "vfs_fork",
         "proc_apply_nice",
+        "vfork_wake_parent",
+        "sys_vfork",
+        "arch_ctx_set_args",
+        "slot_halt",
         "free_proc",
         "sys_clone_thread",
-        "arch_ctx_set_args",
-        "mem_thread_free",
         "proc_exit_thread",
         "futex_cancel",
         "mem_copy_user",
@@ -2785,10 +2795,7 @@
         "proc_pgrp_orphaned",
         "async_signal",
         "seL4_TCB_Suspend",
-        "seL4_TCB_Resume",
-        "slog",
-        "seL4_TCB_WriteRegisters",
-        "frame"
+        "seL4_TCB_Resume"
       ],
       "variables": [
         "procs",
@@ -2845,9 +2852,9 @@
     },
     {
       "path": "projects/gnu-sel4/server/server.h",
-      "lines": 346,
+      "lines": 347,
       "over_500": false,
-      "bytes": 16320,
+      "bytes": 16400,
       "functions": [
         "proc_init",
         "proc_start_init",
@@ -3334,9 +3341,9 @@
     },
     {
       "path": "projects/gnu-sel4/system.mk",
-      "lines": 467,
+      "lines": 470,
       "over_500": false,
-      "bytes": 24964,
+      "bytes": 25114,
       "functions": [],
       "variables": [
         "SUPPORTED_BOARDS",

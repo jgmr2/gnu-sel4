@@ -8,8 +8,9 @@
   "tests": {
     "status": "ok",
     "summary": [
-      "PASS: 45 tests, 0 failures (25 s)"
+      "info: failed to open sDDF driver directory 'drivers/gpio': error.FileNotFound",
+      "PASS: 45 tests, 0 failures (29 s)"
     ],
-    "updated_at": "2026-12-04T08:10:26.123328+00:00"
+    "updated_at": "2026-12-04T18:03:16.967659+00:00"
   }
 }

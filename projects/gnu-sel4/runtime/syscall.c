@@ -58,14 +58,18 @@
 #ifndef __wasm__
 static __thread seL4_IPCBuffer *__rt_ipcbuf_tls;
 static __thread uintptr_t __rt_buf_tls;
+static uintptr_t __vfork_buf;
+static seL4_IPCBuffer *__vfork_ipcbuf;
 static __attribute__((noinline)) seL4_IPCBuffer *rt_ipcbuf(void)
 {
+    if (__vfork_ipcbuf) return __vfork_ipcbuf;
     if (!arch_get_tp()) return (seL4_IPCBuffer *)0x30100000UL;
     seL4_IPCBuffer *p = __rt_ipcbuf_tls;
     return p ? p : (seL4_IPCBuffer *)0x30100000UL;
 }
 static __attribute__((noinline)) uintptr_t rt_buf(void)
 {
+    if (__vfork_buf) return __vfork_buf;
     if (!arch_get_tp()) return 0x30000000UL;
     uintptr_t b = __rt_buf_tls;
     return b ? b : 0x30000000UL;
@@ -1103,6 +1107,16 @@ __attribute__((naked)) static void __thread_entry(void)
 {
     __asm__("mov 8(%rsp), %rdx\n mov 16(%rsp), %rcx\n jmp __thread_start");
 }
+__attribute__((used)) static void __vfork_start(uintptr_t buf, uintptr_t ipcbuf, int (*func)(void *), void *arg)
+{
+    __vfork_buf = buf;
+    __vfork_ipcbuf = (seL4_IPCBuffer *)ipcbuf;
+    sys_exit(func(arg));
+}
+__attribute__((naked)) static void __vfork_entry(void)
+{
+    __asm__("mov 8(%rsp), %rdx\n mov 16(%rsp), %rcx\n jmp __vfork_start");
+}
 #endif
 
 int __clone(int (*func)(void *), void *stack, int flags, void *arg, int *ptid, void *tls, int *ctid)
@@ -1110,6 +1124,23 @@ int __clone(int (*func)(void *), void *stack, int flags, void *arg, int *ptid, v
 #ifdef __x86_64__
     if (!func) return -EINVAL;
     if (!(flags & 0x10000)) {          /* posix_spawn / vfork (not CLONE_THREAD) */
+        if ((flags & 0x4100) == 0x4100 && stack) {
+            uintptr_t sp = ((uintptr_t)stack & ~15UL) - 16;
+            ((uintptr_t *)sp)[0] = (uintptr_t)func;
+            ((uintptr_t *)sp)[1] = (uintptr_t)arg;
+            long r;
+            for (;;) {
+                r = server_call(POSIX_SYS_VFORK, sp, (uintptr_t)__vfork_entry, arch_get_tp(), 0, 0, 0);
+                __vfork_buf = 0;
+                __vfork_ipcbuf = 0;
+                if (r != POSIX_RETRY) break;
+                seL4_Word badge;
+                seL4_Wait(INPUT_CAP, &badge);
+                __vfork_buf = 0;
+                __vfork_ipcbuf = 0;
+            }
+            if (r != -ENOSYS) return (int)r;
+        }
         long pid = sys_fork();
         if (pid == 0) sys_exit(func(arg));
         return (int)pid;

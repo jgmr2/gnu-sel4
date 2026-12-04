@@ -313,6 +313,17 @@ static void cache_init(void)
 static void batch_begin(struct ctr *c);
 static void batch_add(blk_req_code_t code, uintptr_t offset, uint64_t blk, uint16_t count);
 static int batch_end(void);
+static int blk_flush_disk(void)
+{
+#ifdef FS_RAMDISK
+    return 0;
+#else
+    batch_begin(&st_disk_write);
+    batch_add(BLK_REQ_FLUSH, 0, 0, 0);
+    return batch_end();
+#endif
+}
+
 static int blk_io(blk_req_code_t code, int s, uint64_t blk)
 {
     if (blk >= disk_blocks) return -EIO;
@@ -2214,7 +2225,8 @@ static long op_sync(bool unmount)
     if (read_only) {                                     /* e2fsck's raw writes */
         int r = flush_dirty();
         if (flush_err) { flush_err = 0; return -EIO; }
-        return r ? -EIO : 0;
+        if (r) return -EIO;
+        return blk_flush_disk() ? -EIO : 0;
     }
     if (flush_err) { flush_err = 0; return -EIO; }      /* a background flush failed */
     if (unmount) {
@@ -2223,6 +2235,7 @@ static long op_sync(bool unmount)
     }
     if (flush_meta_(true)) return -EIO;
     if (flush_err) { flush_err = 0; return -EIO; }
+    if (blk_flush_disk()) return -EIO;
     if (unmount) read_only = true;
     return 0;
 }

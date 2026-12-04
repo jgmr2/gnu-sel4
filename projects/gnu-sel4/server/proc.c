@@ -267,6 +267,33 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
     /* The arguments are in the slot's buffer, which loading does not touch;
      * from here on there is no way back: the previous program's memory is
      * returned and the new one's is created as its segments are loaded */
+    static char vfork_args[POSIX_BUF_SIZE];
+    if (p->vfork_parent) {
+        const char *va = args;
+        size_t alen = 0;
+        for (uint32_t i = 0; i < argc + envc; i++) {
+            size_t l = strlen(va) + 1;
+            if (alen + l > sizeof vfork_args) return -E2BIG;
+            memcpy(vfork_args + alen, va, l);
+            alen += l; va += l;
+        }
+        args = vfork_args;
+        mem_thread_free(p->slot, p->mem_slot);
+        if (!slot_make(p->slot)) {
+            if (p->vfork_parent) {
+                struct proc *vp = proc_by_pid(p->vfork_parent);
+                p->vfork_parent = 0;
+                if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
+            }
+            proc_exit(p, SIGKILL);
+            return -ENOMEM;
+        }
+        p->mem_slot = p->slot;
+        p->buf_vaddr = PROC_BUF_BASE;
+        struct proc *vp = proc_by_pid(p->vfork_parent);
+        p->vfork_parent = 0;
+        if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
+    }
     int slot = p->slot;
     mem_free_all(slot);
     /* Up to 4 segments (static programs have 2-4): loaded page by page when touched */
@@ -469,6 +496,86 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
 /* exit and wait                                                      */
 /* ------------------------------------------------------------------ */
 
+static void vfork_wake_parent(struct proc *c)
+{
+    if (!c->vfork_parent) return;
+    struct proc *vp = proc_by_pid(c->vfork_parent);
+    c->vfork_parent = 0;
+    if (vp && vp->vfork_wait == c->pid) {
+        vp->vfork_wait = 0;
+        vp->vfork_done = c->pid;
+        proc_wake(vp);
+    }
+}
+
+static long sys_vfork(uintptr_t sp, uintptr_t entry, uintptr_t tls)
+{
+#ifdef __wasm__
+    (void)sp; (void)entry; (void)tls;
+    return -ENOSYS;
+#else
+    if (cur->vfork_done) {
+        int r = cur->vfork_done;
+        cur->vfork_done = 0;
+        return r;
+    }
+    if (cur->vfork_wait) return POSIX_RETRY;
+    if (!sp || !entry || cur->leader) return -ENOSYS;
+    for (int i = 0; i < NPROC; i++) {
+        if (procs[i].state == P_RUN && procs[i].leader == cur) return -ENOSYS;
+    }
+    if (cur->uid != 0) {
+        uint64_t n = 0;
+        for (int i = 0; i < NPROC; i++) n += procs[i].state == P_RUN && procs[i].uid == cur->uid;
+        if (n >= cur->rlim[RLIMIT_NPROC_][0]) return -EAGAIN;
+    }
+    struct proc *c = proc_alloc();
+    if (!c) return -EAGAIN;
+    if (slot_alloc_thread(c, cur->mem_slot) < 0) {
+        c->state = P_FREE;
+        return -EAGAIN;
+    }
+    c->ppid = cur->pid;
+    c->pgid = cur->pgid;
+    c->sid = cur->sid;
+    c->img_end = cur->img_end;
+    c->img_ino = cur->img_ino;
+    c->nseg = cur->nseg;
+    memcpy(c->seg, cur->seg, sizeof c->seg);
+    c->sig_caught = cur->sig_caught;
+    c->sig_ignored = cur->sig_ignored;
+    c->async_ctl = cur->async_ctl;
+    c->async_entry = cur->async_entry;
+    memcpy(c->rlim, cur->rlim, sizeof c->rlim);
+    c->nice = cur->nice;
+    cred_copy(c, cur);
+    memcpy(c->name, cur->name, sizeof c->name);
+    memcpy(c->exe, cur->exe, sizeof c->exe);
+    memcpy(c->cmdline, cur->cmdline, cur->cmdline_len);
+    c->cmdline_len = cur->cmdline_len;
+    vfs_fork(c, cur);
+    c->vfork_parent = cur->pid;
+    cur->vfork_wait = c->pid;
+    proc_apply_nice(c);
+
+    seL4_UserContext ctx;
+    memset(&ctx, 0, sizeof ctx);
+    arch_ctx_start(&ctx, entry, arch_call_sp(sp), tls);
+    arch_ctx_set_args(&ctx, c->buf_vaddr, THREAD_IPCBUF(c->slot));
+    if (start_thread(c->slot, &ctx)) {
+        cur->vfork_wait = 0;
+        c->vfork_parent = 0;
+        slot_halt(c->slot);
+        mem_thread_free(c->slot, cur->mem_slot);
+        slot_owner[c->slot] = NULL;
+        c->slot = -1;
+        proc_exit(c, SIGKILL);
+        return -EAGAIN;
+    }
+    return POSIX_RETRY;
+#endif
+}
+
 static void free_proc(struct proc *p) { p->state = P_FREE; }
 
 #define CLONE_PARENT_SETTID  0x00100000
@@ -553,7 +660,12 @@ void proc_exit(struct proc *p, int status)
     if (p->slot >= 0) {
         slot_halt(p->slot);
         procfs_account(p);
-        mem_free_all(p->slot);
+        if (p->vfork_parent) {
+            mem_thread_free(p->slot, p->mem_slot);
+            vfork_wake_parent(p);
+        } else {
+            mem_free_all(p->slot);
+        }
         slot_owner[p->slot] = NULL;
         p->slot = -1;
     }
@@ -1193,7 +1305,7 @@ bool proc_handles(long nr)
     case __NR_getpid: case __NR_getppid: case __NR_gettid: case __NR_set_tid_address: case __NR_kill: case __NR_tgkill:
     case __NR_futex:
     case __NR_setpgid: case __NR_getpgid: case __NR_getpgrp: case __NR_setsid: case __NR_getsid:
-    case __NR_rt_sigaction: case __NR_rt_sigsuspend: case POSIX_SYS_ASYNC: case POSIX_SYS_ASYNC_RETURN: case __NR_prlimit64:
+    case __NR_rt_sigaction: case __NR_rt_sigsuspend: case POSIX_SYS_ASYNC: case POSIX_SYS_ASYNC_RETURN: case POSIX_SYS_VFORK: case __NR_prlimit64:
     case __NR_getpriority: case __NR_setpriority:
     case __NR_setitimer: case __NR_getitimer:
     case __NR_munmap: case __NR_sysinfo: case __NR_reboot:
@@ -1261,6 +1373,8 @@ long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64
         cur->async_ctl = a1;
         cur->async_entry = a2;
         return 0;
+    case POSIX_SYS_VFORK:
+        return sys_vfork(a1, a2, a3);
     case __NR_prlimit64:                   /* the runtime: pid, resource, set?, soft, hard */
         return sys_prlimit(a1, a2, a3, a4, a5);
     case __NR_getpriority:

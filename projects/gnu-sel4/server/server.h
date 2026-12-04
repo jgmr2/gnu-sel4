@@ -108,6 +108,7 @@ struct proc {
     int mem_slot;                   /* slot owning the VSpace (= slot for leader) */
     uintptr_t buf_vaddr;            /* shared buffer vaddr in mem_slot */
     struct proc *leader;            /* NULL for process leader; leader for threads */
+    int vfork_parent, vfork_wait, vfork_done; /* zero-copy vfork/posix_spawn */
     uintptr_t clear_child_tid;      /* CLONE_CHILD_CLEARTID address */
     bool futex_pending, futex_woken;
     int status;                     /* status for wait() once it is a zombie */
