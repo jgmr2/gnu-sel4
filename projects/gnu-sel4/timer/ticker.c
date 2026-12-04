@@ -31,21 +31,12 @@ void init(void)
     if (!freq) return;
     microkit_dbg_puts("timer_ticker: running (the kernel's timer drives the deadlines)\n");
     uint64_t told = UINT64_MAX;         /* the deadline we already rang for */
-    uint64_t second = sddf_read_counter(), beats = 0;
     for (;;) {
         uint64_t t = sddf_read_counter();
         uint64_t deadline = *next;
         if (deadline != UINT64_MAX && deadline != told && ticks_to_ns(t, freq) >= deadline) {
             told = deadline;
             microkit_notify(DRIVER_CH);
-        }
-        beats++;
-        if (t - second > 10 * freq) {   /* every 10 s: how often the kernel ran us (debug log) */
-            microkit_dbg_puts("timer_ticker: beats in 10 s: ");
-            char b[16]; int n = 0; uint64_t w = beats; do b[n++] = '0' + w % 10; while (w /= 10);
-            while (n) microkit_dbg_putc(b[--n]);
-            microkit_dbg_puts("\n");
-            beats = 0; second = t;
         }
         seL4_Yield();                   /* MCS: the rest of this budget goes; back at the next refill */
     }

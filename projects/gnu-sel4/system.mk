@@ -314,7 +314,7 @@ DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc \
 	      $(SYSROOT)/include:/usr/include $(SYSROOT)/lib:/usr/lib \
 	      licenses:/usr/share/licenses
 LINKS := sh:dash vi:vim chpasswd:passwd \
-	 clang++:clang cc:clang c++:clang ld.lld:lld ld:lld \
+	 clang++:clang cc:sel4-cc gcc:sel4-cc c++:sel4-c++ g++:sel4-c++ ld.lld:lld ld:lld \
 	 ssh:dropbearmulti dbclient:dropbearmulti scp:dropbearmulti dropbearkey:dropbearmulti dropbear:dropbearmulti
 TERMINFO := x/xterm x/xterm-256color x/xterm-color v/vt100 v/vt102 v/vt220 l/linux s/screen s/screen-256color d/dumb a/ansi
 endif
@@ -384,7 +384,7 @@ ifeq ($(PROFILE),cloud)
 SYSFILES := etc/motd etc/profile etc/rc etc/shells etc/resolv.conf
 else
 SYSFILES := etc/motd etc/profile etc/rc etc/zshrc etc/zprofile etc/zlogin etc/shells \
-	    etc/resolv.conf usr/share/vim/vimrc etc/tests.sh bin/nc bin/testall bin/sel4-cc
+	    etc/resolv.conf usr/share/vim/vimrc etc/tests.sh bin/nc bin/testall bin/sel4-cc bin/sel4-c++
 endif
 INITFILES := etc/passwd:0644 etc/group:0644 etc/shadow:0600 etc/sudoers:0440 etc/netcfg.conf:0644 etc/hosts:0644
 HOMES := user:1000
@@ -433,6 +433,7 @@ install.stamp: $(DISK) $(SKARNET_BUILT) $(BINS) $(foreach b,$(EXTRA_BINS),$(firs
 	  if [ "$(PROFILE)" != cloud ]; then \
 	    echo "sif /bin/testall mode 0100755"; \
 	    echo "sif /bin/sel4-cc mode 0100755"; \
+	    echo "sif /bin/sel4-c++ mode 0100755"; \
 	  fi; \
 	  echo "rm /etc/mtab"; echo "symlink /etc/mtab /proc/mounts"; \
 	  for i in $(INITFILES); do f=$${i%%:*}; \

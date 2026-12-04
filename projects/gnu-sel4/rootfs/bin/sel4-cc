@@ -1,7 +1,15 @@
 #!/bin/sh
 # Native sel4-cc wrapper inside GNU/seL4
 export TMPDIR="${TMPDIR:-/ram}"
-exec clang --target=x86_64-linux-musl -nostdinc -isystem /usr/include \
-    -fno-pic -fno-stack-protector -static -nostdlib -fuse-ld=lld \
-    -Wl,--threads=1 -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 \
-    /usr/lib/crt0.o "$@" /usr/lib/libsel4posix.a /usr/lib/libc.a
+link=1
+for a in "$@"; do
+    case "$a" in -c|-S|-E|-M|-MM|--version|-v) link=0 ;; esac
+done
+FLAGS="-nostdinc -isystem /usr/include -fno-pic -fno-stack-protector -ffunction-sections -fdata-sections"
+if [ "$link" = 1 ]; then
+    exec clang --target=x86_64-linux-musl $FLAGS -static -nostdlib -fuse-ld=lld \
+        -Wl,--threads=1 -Wl,--image-base=0x10000000 -Wl,-z,max-page-size=4096 -Wl,--gc-sections \
+        -L/usr/lib /usr/lib/crt0.o "$@" /usr/lib/libsel4posix.a /usr/lib/libc.a
+else
+    exec clang --target=x86_64-linux-musl $FLAGS "$@"
+fi
