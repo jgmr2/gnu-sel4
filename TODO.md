@@ -3,6 +3,10 @@
 Status: `[x]` done · `[~]` in progress · `[ ]` pending.
 Cost: **S** = one session or less · **M** = a few sessions · **L** = weeks.
 
+Branches: `main` ⊂ `cloud` ⊂ `desktop` ⊂ `wasm` (see the README). Work on shared code goes on
+`cloud` and is merged up; this file is edited on every branch, and the items that are only true
+of one (the desktop, item 8's later phases; wasmkit, item 24) are updated on that branch.
+
 Principles the plan follows:
 - **A verified kernel and isolated services**, not "everything verified": posix_server and the
   other components are ordinary C. The goal is that a failure in one service cannot take the
@@ -81,9 +85,16 @@ Baseline comparison (`make test` / QEMU vs. Alpine Linux `docker run --cpus=1`, 
   - [x] **Fase B3 — Loopback TCP Shared-Memory Fast-Path (`server/vfs_loop.c`)**: in-server `128 KiB` ring buffer for `127.x.x.x` `SOCK_STREAM` bypassing lwIP/sDDF → `tcp_sendfile_4m` **`3.67 ms` (`1089.4 MB/s`)** (up from `13.91 ms` / `287.5 MB/s` in B1, **47/47 tests passing**)
   - [x] **Fase B4a — Thread Slot & Buffer Cache (`server/mem.c`)**: retain per-thread `THREAD_BUF_BASE` + `THREAD_IPCBUF` mappings across `pthread_create`/`join` → `pthread_50_seq` **`3.26 ms` (`0.07 ms/thread`)** (3.5x faster vs `0.25 ms/thread`, **47/47 tests passing**)
   - [x] **Fase B4b — Shared `.text` Cache (`server/text_cache.c`)**: read-only `.text` frame sharing + entry pre-mapping for repeated binaries → `spawn_20x` **`20.99 ms` (`1.05 ms/spawn`)** (down from `28.17 ms` / `1.41 ms/spawn`, **47/47 tests passing**)
-  - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`, **1.26x** vs Alpine Linux `31.41 ms`, **47/47 tests passing**)
+  - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`: still **1.26x slower** than Alpine Linux's `31.41 ms`; **47/47 tests passing**)
   - [x] **Fase B6 — Read-Only `vDSO` Shared Page (`PROC_VDSO = 0x30101000UL`, `include/sel4posix/vdso.h`)**: per-process `seL4_CanRead` page synced on `fork`/`exec`/`vfork`/`cred`/`setpgid`/`setsid` → `getuid` 100k calls **`0.66 ms` (`0.01 µs/call`)** (**104x faster than Alpine Linux** `68.98 ms`, **1038x faster** than 1x1 IPC, **47/47 tests passing**)
 - **Pending (Closing Remaining Gaps vs. Linux):**
+  - [ ] **Where Linux still wins (measured, December 2026)**: `posix_spawn` 1.05 ms against 0.43 ms
+        (2.4x slower), disk write + `fsync` 39.5 ms against 31.4 ms (1.26x slower), `pthread`
+        create/join 0.07 ms against 0.04 ms (1.75x slower), `tcp_sendfile` on loopback 3.67 ms
+        against 1.46 ms (2.5x slower). The table's wins are the cases where the design avoids the
+        call altogether (vDSO, batching, shared memory); the rest is posix_server's IPC per
+        operation, which item 10 (rings) and item 11 (a split server) are for. These numbers are
+        one QEMU configuration on one machine: repeat them before quoting them outside the project
   - [ ] **Molcajete M3+ — Full Daemonless OCI Engine** (M–L): OCI registry pull/unpack over HTTPS, overlay rootfs, `mol logs`/`inspect`/`stats`, per-container MCS/RAM limits and virtual networking
 
 Logs (the standard, for everything new): JSON Lines, one object per line, UTF-8:
@@ -330,6 +341,24 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
    - [x] Phase 4: a native terminal (`wlterm`, reusing `console/term.c`, `console/keymap.c`, and
          `font_spleen.h`; `pty_master_read` `O_NONBLOCK` fixed so `zsh` prompt renders cleanly;
          `testall` 7/7 passes on ARM64; `/etc/zlogin` auto-starts `compositor --term`)
+   - [x] Phase 4b (December 2026, branch `desktop`): a Windows-like desktop on the same
+         compositor: a taskbar with the Start menu (search by typing), the windows, the keyboard
+         layout and the clock; windows with minimize, maximize and close that move, resize and
+         snap to the edges; an i3-style tiling mode (Super+T); Alt+Tab, Super+Space for the
+         layout, Super+E/I/Enter. A small toolkit (`desktop/ui.c`, `gfx.c`, `theme.c`) and three
+         programs on it: `files` (a file manager), `settings` (light/dark, accent, wallpaper,
+         keyboard layouts, windows, about) and `greeter` (the login from boot); keyboard layouts
+         switchable at run time (`console/layouts.c`). `PROFILE=desktop` puts it on `cloud`'s base
+   - [ ] Phase 4c, tests and a release account: nothing of 4b is in `make test` (it was checked by
+         hand and with screenshots through the VNC page, `web.sh`); a test that starts the
+         compositor, moves the pointer, opens each program and compares a screenshot (QEMU's
+         screendump) is the first thing to add. The test account (`x`, password `holamundo`,
+         `desktop/accounts/`) is merged into every desktop image: it must be a development option
+         (`DESKTOP_TEST_USER=1`), never in an image that is published
+   - [ ] Phase 4d, the weak spots: the compositor draws the whole frame when anything changes
+         (the wallpaper copy and the windows, no damage rectangles; CPU only), no screen lock, no
+         clipboard, one fixed resolution, no accessibility (keyboard-only use of the Start menu
+         works, nothing else is announced to anyone)
    - [ ] Phase 5: VM windows, Qubes/WSLg-style. A headless compositor inside the VM (weston or
          sway headless, Xwayland for X11 programs) speaks the full protocol with the applications;
          only a simple protocol crosses into native (window created, size, title, pixels of the
