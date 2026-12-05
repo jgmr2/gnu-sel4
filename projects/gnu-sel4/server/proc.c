@@ -181,6 +181,8 @@ static uintptr_t push_bytes(int slot, uintptr_t *sp, const void *data, size_t n,
     return *sp;
 }
 
+static void vfork_wake_parent(struct proc *c);
+
 /* Loads and starts a program in p's slot. argv and envp come as consecutive
  * strings (argc strings and then envc strings) in args. */
 static long load_program(struct proc *p, const char *path, const char *args, uint32_t argc, uint32_t envc)
@@ -283,19 +285,15 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
         args = vfork_args;
         mem_thread_free(p->slot, p->mem_slot);
         if (!slot_make(p->slot)) {
-            if (p->vfork_parent) {
-                struct proc *vp = proc_by_pid(p->vfork_parent);
-                p->vfork_parent = 0;
-                if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
-            }
+            vfork_wake_parent(p);
             proc_exit(p, SIGKILL);
             return -ENOMEM;
         }
         p->mem_slot = p->slot;
         p->buf_vaddr = PROC_BUF_BASE;
-        struct proc *vp = proc_by_pid(p->vfork_parent);
-        p->vfork_parent = 0;
-        if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
+        /* the parent's address space is its own again: wake it and restore its vDSO page
+         * (proc_vdso_sync cleared the magic while the child borrowed the address space) */
+        vfork_wake_parent(p);
     }
     int slot = p->slot;
     mem_free_all(slot);
