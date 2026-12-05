@@ -85,9 +85,16 @@ Baseline comparison (`make test` / QEMU vs. Alpine Linux `docker run --cpus=1`, 
   - [x] **Fase B3 — Loopback TCP Shared-Memory Fast-Path (`server/vfs_loop.c`)**: in-server `128 KiB` ring buffer for `127.x.x.x` `SOCK_STREAM` bypassing lwIP/sDDF → `tcp_sendfile_4m` **`3.67 ms` (`1089.4 MB/s`)** (up from `13.91 ms` / `287.5 MB/s` in B1, **47/47 tests passing**)
   - [x] **Fase B4a — Thread Slot & Buffer Cache (`server/mem.c`)**: retain per-thread `THREAD_BUF_BASE` + `THREAD_IPCBUF` mappings across `pthread_create`/`join` → `pthread_50_seq` **`3.26 ms` (`0.07 ms/thread`)** (3.5x faster vs `0.25 ms/thread`, **47/47 tests passing**)
   - [x] **Fase B4b — Shared `.text` Cache (`server/text_cache.c`)**: read-only `.text` frame sharing + entry pre-mapping for repeated binaries → `spawn_20x` **`20.99 ms` (`1.05 ms/spawn`)** (down from `28.17 ms` / `1.41 ms/spawn`, **47/47 tests passing**)
-  - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`, **1.26x** vs Alpine Linux `31.41 ms`, **47/47 tests passing**)
+  - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`: still **1.26x slower** than Alpine Linux's `31.41 ms`; **47/47 tests passing**)
   - [x] **Fase B6 — Read-Only `vDSO` Shared Page (`PROC_VDSO = 0x30101000UL`, `include/sel4posix/vdso.h`)**: per-process `seL4_CanRead` page synced on `fork`/`exec`/`vfork`/`cred`/`setpgid`/`setsid` → `getuid` 100k calls **`0.66 ms` (`0.01 µs/call`)** (**104x faster than Alpine Linux** `68.98 ms`, **1038x faster** than 1x1 IPC, **47/47 tests passing**)
 - **Pending (Closing Remaining Gaps vs. Linux):**
+  - [ ] **Where Linux still wins (measured, December 2026)**: `posix_spawn` 1.05 ms against 0.43 ms
+        (2.4x slower), disk write + `fsync` 39.5 ms against 31.4 ms (1.26x slower), `pthread`
+        create/join 0.07 ms against 0.04 ms (1.75x slower), `tcp_sendfile` on loopback 3.67 ms
+        against 1.46 ms (2.5x slower). The table's wins are the cases where the design avoids the
+        call altogether (vDSO, batching, shared memory); the rest is posix_server's IPC per
+        operation, which item 10 (rings) and item 11 (a split server) are for. These numbers are
+        one QEMU configuration on one machine: repeat them before quoting them outside the project
   - [ ] **Molcajete M3+ — Full Daemonless OCI Engine** (M–L): OCI registry pull/unpack over HTTPS, overlay rootfs, `mol logs`/`inspect`/`stats`, per-container MCS/RAM limits and virtual networking
 
 Logs (the standard, for everything new): JSON Lines, one object per line, UTF-8:
