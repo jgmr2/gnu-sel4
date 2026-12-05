@@ -9,13 +9,14 @@ reads the "TEST ..." lines from the serial port. Exits with 0 only if all of the
   usage: tools/test.py [--no-net] [--slow] [--only NAME,...] [--timeout SECONDS]
          tools/test.py --script FILE    runs only FILE (sh) in the guest and prints its output
          tools/test.py --keep-disk ...  leaves the disk copy in build/test-disk.img
+         BUILD_DIR=build-ci TEST_DISK=build-ci/fresh-disk.img tools/test.py   another build and its disk
                                         (measurements, quick experiments: no test suite)
 """
 import argparse, fcntl, os, select, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
-DISK = os.path.join(PROJ, "disk.img")
+DISK = os.environ.get("TEST_DISK") or os.path.join(PROJ, "disk.img")   # TEST_DISK=: a fresh one (make DISK=...)
 BUILD = os.environ.get("BUILD_DIR") or os.path.join(PROJ, "build")   # docker compose: build-docker/
 # The copy goes next to the disk itself (disk.img may be a link to a faster disk)
 COPY = os.environ.get("TEST_COPY") or os.path.join(os.path.dirname(os.path.realpath(DISK)), "test-disk.img")   # TEST_COPY=: another

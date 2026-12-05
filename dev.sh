@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage:
-#   ./dev.sh build        build the Docker image (first time only)
+#   ./dev.sh build        build the Docker image (first time only; Dockerfile target "full": the
+#                         toolchain plus every dependency of deps.lock in /deps, as CI uses it)
 #   ./dev.sh              open a shell inside the development environment
 #   ./dev.sh <command>    run a command inside the environment, in the current directory
 #                         (e.g. from projects/gnu-sel4: ../../dev.sh make)
@@ -8,10 +9,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-IMAGE=sel4-dev
+IMAGE=${IMAGE:-gnu-sel4-dev:local}      # IMAGE=... ./dev.sh make: another image of the same target
 
 if [ "$1" = "build" ]; then
-    exec docker build --target toolchain --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$ROOT"
+    exec docker build --target full --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$ROOT"
 fi
 
 # Current directory relative to the project root (if it is inside it)
