@@ -703,12 +703,53 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
          _group (musl calls exit again if exit_group returns: the server took it for init's).
          init ignores SIGHUP: the hang-up of the console when a program that had it exits
          reached the init that replaced it (the server's order of events there, to look at)
-   - [ ] Experiment 2: fork, with binaryen's asyncify (Debian's binaryen package): the stack
-         unwound into the memory, the memory copied into a new worker, both rewound (a vfork
-         with setjmp does not do: the child returns from fork, and dash's child changes the
-         parent's variables). Then dash, the console's line discipline, login
-   - [ ] Experiment 2: dash. fork: asyncify (unwind, copy the memory, rewind in a new worker)
-         or vfork + exec only
+   - [x] Experiment 2, fork (December 2026): the runtime's `fork` calls the page (`wk_fork`), which
+         unwinds the process's stack with binaryen's asyncify into a buffer in its memory, asks the
+         server for the child (the ordinary `sys_fork`: pid, descriptors, credentials), copies the
+         whole memory for it in the server's worker (`mem_fork`, `wk_proc_fork`) and starts a worker
+         that rewinds from the copy (its shadow stack pointer carried over by an export), while the
+         parent rewinds too: the call returns the pid there and 0 in the child. Binaryen 132 is
+         needed (the image's 120 aborts on exception handling, which setjmp uses); `post-fork.sh`
+         fetches it with npm and instruments only what reaches `wk_fork`. Dash: pipelines,
+         subshells, `$(...)`, loops, background jobs and `wait`, exit codes. A fork copies the
+         process's memory whole (about 16 MiB at least)
+   - [x] The desktop in the browser (`wasmkit/` and `apps/webdesk/`): the page plays fbcon's part
+         (geometry and input rings in `fbcon_ipc`, a canvas for `/dev/fb0`, KeyboardEvent codes to
+         Linux key codes, the mouse as absolute events); the compositor's window manager and shell
+         and the files and settings programs run in ONE process (`-DWEBDESK`, `embed.c` makes the
+         programs windows and turns the compositor's `proto_*` calls into their callbacks), as a
+         wasm process cannot share memory with another. Frames go out as the rows that changed,
+         with `pwrite` (the server's `/dev/fb0` has no `lseek`) and FBIOPAN_DISPLAY as the frame's
+         end. The terminal (`webterm.c`): wlterm's parts, a pty and a shell by fork
+   - [x] A usage log (`site/telemetry.js`, `/_log` in `serve.py`, `tools/logs.py`): one JSON Lines
+         file for each visit in `wasmkit/logs/` (not in git): boot time, spawns and ends, errors,
+         frames per second and the time from an input to the next frame; counts only, never what
+         was typed. `?test=<name>` labels a visit. Headless tests: `tools/browse.mjs` (CDP: `--click`,
+         `--move`, `--drag`, `--key`, `--say`, `--shot`, `--text`)
+   - [x] Persistence (`site/persist.js`): the RAM disk copied to OPFS in 1 MiB chunks every two
+         seconds and when the page hides, and read back at the next visit of the same build
+         (`build-id`); `?fresh` starts again, `?nosave` does not write
+   - [ ] Programs that need terminfo and vim's runtime: `clear`, `top` and `vim` fail or hang in
+         the terminal (the generated disk has empty `/usr/share/terminfo` and `/usr/share/vim`);
+         ncurses, procps and vim must be linked again with the current runtime and, for vim,
+         with asyncify (it forks for `:!`)
+   - [ ] Threads: a thread as a worker on the process's own shared memory, `futex` on atomics.
+         The base for Python (`threading`), Rust's `std::thread` and the JVM; also `mmap` of
+         anonymous memory and `memfd` inside a process
+   - [ ] Languages for the community: C (done, `sel4-cc`), C++ (libc++ and libc++abi for wasm32),
+         Python (CPython with its extension modules linked in, no `dlopen`), Rust (a custom
+         target and `build-std`), Java (a JVM needs threads, big address space reservations
+         and, for JNLP and Swing, a graphics backend: first on the native build or the Linux VM,
+         in wasm only after threads). An SDK page: the sysroot, `sel4-cc`, the asyncify step, a
+         port recipe and a package format that the remote, encrypted file system can serve
+   - [ ] The remote file system: chunks of 1-4 MiB encrypted with AES-GCM in the client, a Merkle
+         tree for integrity, the metadata encrypted, an OPFS cache, short-lived scoped tokens and
+         WebAuthn for keys; Kerberos/AD for roles later. Open decision: who holds the keys, the
+         central entity or the user
+   - [ ] CI for the browser build: `post-fork.sh` needs the network the first time (npm), and
+         nothing runs the headless tests (`browse.mjs`) on a push
+   - [ ] The kit's disk is rebuilt with every build and the persisted one is dropped when the
+         build id changes: keep `/home` across builds (a separate user disk)
    - [ ] Then the real kernel: seL4 ported to a "wasm" architecture (the portable C as it is;
          threads as workers, address spaces as memories, the timer and interrupts from JS), in
          place of wasmkit's stand-in. Not verified (no port is but the verified configurations)
