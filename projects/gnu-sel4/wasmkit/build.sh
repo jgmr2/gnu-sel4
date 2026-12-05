@@ -111,7 +111,8 @@ done
         echo "symlink /bin/$t coreutils"
     done
 } | debugfs -w -f - "$OUT/part1.img" >/dev/null 2>&1
+date +%s > "$OUT/build-id"   # the persisted disk is of one build (site/persist.js)
 cp "$TP/xterm-5.5.0/lib/xterm.js" "$TP/xterm-5.5.0/css/xterm.css" "$OUT/"   # no third party's CDN
-cp "$HERE/site/index.html" "$HERE/site/wasmkit.js" "$HERE/site/worker.js" "$HERE/site/proc.js" "$HERE/site/telemetry.js" \
+cp "$HERE/site/index.html" "$HERE/site/wasmkit.js" "$HERE/site/worker.js" "$HERE/site/proc.js" "$HERE/site/telemetry.js" "$HERE/site/persist.js" \
     "$HERE/system.json" "$HERE/bench.json" "$OUT/"
 ls -la "$OUT"

@@ -31,12 +31,37 @@ const params = new URLSearchParams(location.search);
 const name = params.get('system') || 'system', debug = params.has('debug');   // ?debug: processes' lives
 track('boot-begin');
 const sys = await (await fetch(`${name}.json`)).json();
+// The disk: the one of the last visit if it is of this build (OPFS, persist.js), else the image
+// served; ?fresh starts again. The programs of a new build bring a new disk: a visit's files
+// are kept only between builds that do not change the image.
+let persisted = false, buildId = '';
+try { buildId = (await (await fetch('build-id')).text()).trim(); } catch (e) {}
+const opfs = async name => { try { return await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile(); } catch (e) { return null; } };
 for (const r of sys.regions)
-    if (r.file) { r.data = new Uint8Array(await (await fetch(r.file)).arrayBuffer()); r.size = r.data.length; }
+    if (r.file) {
+        const saved = r.name === 'ramdisk' && !params.has('fresh') && buildId ? await opfs('disk.id') : null;
+        const disk = saved && (await saved.text()).trim() === buildId ? await opfs('disk.img') : null;
+        if (disk && disk.size > 0) { r.data = new Uint8Array(await disk.arrayBuffer()); persisted = true; }
+        else r.data = new Uint8Array(await (await fetch(r.file)).arrayBuffer());
+        r.size = r.data.length;
+    }
 const end = Math.max(...sys.regions.map(r => r.addr + r.size));
 const memory = new WebAssembly.Memory({ initial: Math.ceil(end / 65536) + 16, maximum: sys.memory_pages, shared: true });
 const mem = new Uint8Array(memory.buffer), dv = new DataView(memory.buffer), i32 = new Int32Array(memory.buffer);
 for (const r of sys.regions) if (r.data) mem.set(r.data, r.addr);
+if (sys.regions.some(r => r.name === 'ramdisk') && buildId && !params.has('nosave')) {
+    const r = sys.regions.find(x => x.name === 'ramdisk'), pw = new Worker('persist.js');
+    pw.onmessage = async ({ data: m }) => {
+        if (m.type === 'ready') {                            // the file holds this build's disk: say so
+            const f = await (await (await navigator.storage.getDirectory()).getFileHandle('disk.id', { create: true })).createWritable();
+            await f.write(buildId); await f.close();
+            track('persist-ready', { restored: persisted });
+        } else if (m.type === 'saved') track('persist-saved', m); else track('persist-off', m);
+    };
+    pw.postMessage({ memory, addr: r.addr, size: r.size, initial: !persisted });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pw.postMessage('flush'); });
+    addEventListener('pagehide', () => pw.postMessage('flush'));
+}
 
 const idx = Object.fromEntries(sys.pds.map((p, i) => [p.name, i]));
 dv.setUint32(CTL, 0x54494b57, true);                 // "WKIT"

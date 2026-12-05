@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 const args = process.argv.slice(2);
 const url = args.shift();
-const dir = mkdtempSync(join(tmpdir(), 'wk-chrome-'));
+const dir = process.env.PROFILE || mkdtempSync(join(tmpdir(), 'wk-chrome-'));   // PROFILE: keep the browser's storage between runs
 const chrome = spawn(process.env.CHROME || 'google-chrome', [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0',
     `--user-data-dir=${dir}`, '--window-size=1280,900', '--enable-unsafe-webgpu', 'about:blank',
