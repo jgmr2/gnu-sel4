@@ -38,15 +38,32 @@ In this order:
    forwards on 127.0.0.1 only. [ ] `PROFILE=cloud`: SSH with keys only (dropbear `-s`), keys from
    the instance metadata, no account without a password.
 2. [~] CI green on every branch (S). [x] The image builds again (libvmm patches restored, LLVM's
-   sources in deps.lock), a fresh-build race fixed (`sysroot/lib`), `NATIVE_LLVM=0` in CI, the
-   stale VM job removed. [ ] The test step is still allowed to fail (GitHub's AMD runners read the
-   disk as 0 bytes): find out why and make it required. [ ] No more `[skip ci]` on code.
-3. [ ] Benchmarks that can be quoted (S-M): the release kernel (`PROFILE=cloud`, or
-   `RELEASE=1`) measured, the CPU pinned (`taskset`) and its governor fixed, a fresh disk per run,
-   and a real workload (build a program; HTTP requests per second with keep-alive) next to the
-   microbenchmarks.
-4. [ ] Multi-core (M-L): 4 vCPUs and 4 processes in parallel against Linux, then decide how
-   posix_server scales: one instance per core, or split by subsystem (item 11).
+   sources in deps.lock, cmake and ninja in the Dockerfile), a fresh-build race fixed
+   (`sysroot/lib`), `NATIVE_LLVM=0` in CI, the stale VM job removed: the x86 build passes on
+   GitHub. [~] ARM: libc++'s assembly was built for x86 (fixed: the target passed to CMake's
+   ASM; to confirm in CI). [ ] The x86 test step: on GitHub's runner the virtio-blk device reports
+   a capacity of 0 (`blk_driver` asserts in `virtio_blk_init`), so the tests never start; it is
+   still allowed to fail. [ ] The sDDF patch in `libvmm/dep/sddf/` is never applied in the Docker
+   image (the Dockerfile copies only `libvmm/*.patch`): decide whether it is needed.
+3. [~] Benchmarks that can be quoted (S-M). [x] The release kernel measured (about 10% better than
+   debug); QEMU pinned to a host CPU (`--pin`); a fresh disk per run (`--disk`, `TEST_DISK`);
+   both programs built with clang (no compiler is needed in the guest: `TEST_FILES`); a real
+   workload: HTTP/1.1 on loopback, keep-alive and one connection per request. [ ] The CPU
+   frequency governor fixed (needs root). [ ] A build workload (a program compiled in the guest
+   against Linux). [ ] Why arithmetic alone is 1.3× slower than on Linux (timer interrupts? the
+   TSC under KVM? fork's copy of the process).
+4. [~] Multi-core (M-L). [x] Processes on several cores: `microkit/0003` gives each scheduling
+   context of the pool an anchor TCB on core `i % N` (`<cap_sched_pool cores="N">`, from
+   `SMP_CORES=N` in meta.py, with `MICROKIT_CONFIG=smp-release`); posix_server unbinds it before
+   use. [x] Measured with 4 vCPUs: arithmetic scales (4 processes: 152 ms against 134 ms for
+   one), system calls collapse (4 processes doing 20000 `fstat`: 1566 ms against 115 ms, ~20 µs
+   per call from another core; Linux: 21.6 against 19.5). [ ] An intermittent hang with
+   `SMP_CORES=4`: the test run stops after `proctest` faults at address 0, and once the
+   benchmark did not start; with the same SMP kernel and `SMP_CORES=1` all 47 tests pass. Suspect
+   state posix_server reads or writes while a process runs on another core. Not the default
+   until fixed. [ ] Then the server side: system calls served on the caller's core (a
+   posix_server per core, or the rings of `tools/ringproto` with the server polling), so that
+   calls scale like computation.
 5. [ ] The largest per-call gaps (M): ext2 lookups (one IPC to fs_ext2 per path, and the lookup
    cache is emptied by any create or unlink: invalidate per directory instead), disk write +
    `fsync` (5×), `fstat` (5×).

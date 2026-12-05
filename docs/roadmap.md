@@ -79,3 +79,21 @@ slower than Linux in every test; the README's table compared against Linux in Do
 - Path + follow + credentials -> inode, and inode -> stat, in posix_server (4096 entries each; 1024 thrashed on a 2000-file pass).
 - Operations on names, links or permissions empty both; writes, truncate and times drop only that inode's stat.
 - The first (cold) pass still costs one `fs_ext2` IPC per lookup and per stat.
+
+### Quotable benchmark and the first multi-core step (December 5, 2026, night)
+
+Method: release kernel, clang -O2 on both sides, QEMU pinned (`--pin`), a fresh disk, 7 runs
+(README has the table). Release is ~10% faster than debug; the gap to Linux barely moves.
+New real workload: HTTP/1.1 on loopback, 5000 requests over keep-alive: Linux 70 ms, GNU/seL4
+195 ms (2.8×); 500 connections with one request each: 29 against 48 ms (1.6×).
+
+Multi-core, phase A (processes on other cores, `SMP_CORES=4`, smp-release kernel):
+
+| 4 vCPUs | Linux x1 | Linux x4 | GNU/seL4 x1 | GNU/seL4 x4 |
+|---|---:|---:|---:|---:|
+| arithmetic only | 122 ms | 133 ms | 134 ms | 152 ms |
+| 20000 `fstat` per process | 19.5 ms | 21.6 ms | 115 ms | 1566 ms |
+
+Computation scales; system calls do not, because they all go to posix_server on core 0 and a
+cross-core call costs ~20 µs under KVM. Phase B has to serve calls on the caller's core. Phase A
+also has an intermittent hang (TODO, Now 4), so it stays off by default.

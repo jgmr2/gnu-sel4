@@ -17,32 +17,40 @@ Work plan: [`TODO.md`](TODO.md). The latest measurements and what they mean:
 - Boots under QEMU+KVM on x86_64; ARM64 builds and passes a smoke test under QEMU.
   `make test` boots the real system and runs 47 tests in about 25 s.
 - **One CPU.** The default build uses a single core, and `posix_server` is one thread that serves
-  almost every system call of every process. For a cloud system this is the largest open problem.
+  almost every system call of every process. Processes can already run on several cores (an
+  experimental build), but their system calls do not scale (table below). For a cloud system this
+  is the largest open problem.
 - **Slower than Linux on most operations** (table below). A system call that reaches
   `posix_server` is an IPC round trip (8,000–10,000 cycles under KVM, against ~1,700 for a Linux
   system call), and a file operation adds a second one to `fs_ext2`.
-- The default build uses seL4's **debug** configuration (the numbers below were measured with
-  it); `PROFILE=cloud` uses release.
+- The default build uses seL4's **debug** configuration; `RELEASE=1` and `PROFILE=cloud` use
+  release (the numbers below), which is about 10% faster.
 - Not ready to be exposed to a network: see [Security](#security).
 
 ## Performance against Linux
 
-Same QEMU/KVM virtual machine (1 vCPU) and the same ext2 disk (4 KiB blocks): Alpine Linux
-6.18.66 (`linux-virt`) against GNU/seL4's default build. Median of 7 runs on a laptop
-(i5-8350U) without CPU pinning, so differences under ~15% are noise. Reproduce with
-`projects/gnu-sel4/tools/bench/bench.py --reps 7`.
+Same QEMU/KVM virtual machine and the same ext2 disk (4 KiB blocks, a fresh copy per run):
+Alpine Linux 6.18.66 (`linux-virt`) against GNU/seL4 with seL4's release kernel. Both programs
+are built with clang -O2, static. Median of 7 runs on a laptop (i5-8350U), QEMU pinned to one host
+CPU (frequency governor `powersave`: it could not be fixed without root), so differences under
+~15% are noise. Reproduce:
+`BUILD_DIR=$PWD/build-release tools/bench/bench.py --reps 7 --disk build-release/fresh-disk.img`
+after `make RELEASE=1 NATIVE_LLVM=0 'DISK=$(BUILD_DIR)/fresh-disk.img'`.
 
-| Test | Linux | GNU/seL4 | GNU/seL4 against Linux |
+| Test (1 vCPU) | Linux | GNU/seL4 | GNU/seL4 against Linux |
 |---|---:|---:|---|
-| `getuid` ×100k | 93.6 ms | 0.76 ms | 124× faster: answered from a read-only shared page, no call |
-| `fstat` ×100k | 110.7 ms | 580.2 ms | 5.2× slower |
-| `pthread` create + join ×200 | 9.2 ms | 13.0 ms | 1.4× slower |
-| `posix_spawn` ×20 | 2.9 ms | 5.2 ms | 1.8× slower |
-| Disk write 16 MiB + `fsync` | 9.8 ms | 48.5 ms | 5.0× slower |
-| Disk read 16 MiB | 2.1 ms | 5.7 ms | 2.7× slower |
-| `MAP_SHARED` on tmpfs, 12 MiB | 12.3 ms | 17.7 ms | 1.4× slower |
-| `ls -l` of 2000 files (readdir + `fstatat`) | 5.2 ms | 53.6 ms | 10× slower |
-| TCP loopback `sendfile`, 4 MiB | 1.5 ms | 3.2 ms | 2.1× slower |
+| `getuid` ×100k | 70.6 ms | 0.78 ms | 91× faster: answered from a read-only shared page, no call |
+| `fstat` ×100k | 83.7 ms | 517.6 ms | 6.2× slower |
+| `pthread` create + join ×200 | 7.7 ms | 11.3 ms | 1.5× slower |
+| `posix_spawn` ×20 | 2.1 ms | 4.7 ms | 2.2× slower |
+| Disk write 16 MiB + `fsync` | 8.0 ms | 53.6 ms | 6.7× slower |
+| Disk read 16 MiB | 1.7 ms | 5.5 ms | 3.2× slower |
+| `MAP_SHARED` on tmpfs, 12 MiB | 10.4 ms | 14.5 ms | 1.4× slower |
+| `ls -l` of 2000 files (readdir + `fstatat`) | 4.4 ms | 50.3 ms | 11× slower |
+| TCP loopback `sendfile`, 4 MiB | 1.3 ms | 2.8 ms | 2.2× slower |
+| HTTP/1.1 on loopback: 5000 requests, one keep-alive connection | 70.4 ms | 195.0 ms | 2.8× slower |
+| HTTP/1.1 on loopback: 500 connections, one request each | 29.0 ms | 47.6 ms | 1.6× slower |
+| Arithmetic only, one process (no calls) | 108.1 ms | 142.3 ms | 1.3× slower (not explained yet) |
 
 GNU/seL4's batched calls amortize the IPC over many operations. They have no counterpart in
 this benchmark on Linux (the comparison there would be `io_uring`), and no unmodified program
@@ -50,9 +58,21 @@ uses them yet:
 
 | Test | GNU/seL4 |
 |---|---:|
-| 100k no-op calls in batches (`POSIX_SYS_BATCH`) | 6.8 ms |
-| `fstat` ×100k in batches of 16 | 39.6 ms |
-| `ls -l` of 2000 files with one `POSIX_SYS_STATAT_MANY` | 42.8 ms |
+| 100k no-op calls in batches (`POSIX_SYS_BATCH`) | 6.4 ms |
+| `fstat` ×100k in batches of 16 | 35.1 ms |
+| `ls -l` of 2000 files with one `POSIX_SYS_STATAT_MANY` | 38.2 ms |
+
+**Several cores.** With an `smp-release` kernel and `SMP_CORES=4`, processes run on 4 cores
+(`microkit/0003`; experimental, see TODO). Four processes at once, each with the work one
+process does alone (`--smp 4`; GNU/seL4 from a single run):
+
+| Test (4 vCPUs) | Linux, 1 process | Linux, 4 | GNU/seL4, 1 process | GNU/seL4, 4 |
+|---|---:|---:|---:|---:|
+| Arithmetic only | 122.1 ms | 133.1 ms | 134.4 ms | 152.2 ms |
+| 20000 `fstat` each | 19.5 ms | 21.6 ms | 115.0 ms | 1566.5 ms |
+
+Computation scales on both. System calls do not on GNU/seL4: every call still goes to the one
+`posix_server` thread on core 0, and a call from another core costs ~20 µs under KVM.
 
 ## Build and run
 
