@@ -87,9 +87,9 @@ syscall_names.h: $(MUSL_SRC)/arch/x86_64/bits/syscall.h.in
 SPLEEN := $(TP)/spleen/spleen-8x16.bdf
 font_spleen.h: $(SPLEEN) $(POSIX)/tools/bdf2c.py
 	python3 $(POSIX)/tools/bdf2c.py $< $@
-console_%.o: $(POSIX)/console/%.c $(POSIX)/console/term.h $(POSIX)/console/keymap.h font_spleen.h
+console_%.o: $(POSIX)/console/%.c $(POSIX)/console/term.h $(POSIX)/console/keymap.h $(POSIX)/console/layouts.h font_spleen.h
 	$(CC) $(CFLAGS) $(FBCON_FLAGS) -I$(POSIX)/include -I. -c $< -o $@
-FBCON_OBJS := console_fbcon.o console_term.o console_keymap.o
+FBCON_OBJS := console_fbcon.o console_term.o console_keymap.o console_layouts.o
 fbcon.elf: $(FBCON_OBJS)
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
@@ -174,7 +174,7 @@ network_copy.elf: libsddf_util_debug.a
 SBIN_APPS = init poweroff $(E2FS_PROGS)
 SBIN_LINKS := reboot:poweroff halt:poweroff fsck.ext2:e2fsck mkfs.ext2:mke2fs
 SETUID_APPS := passwd sudo
-DESKTOP_APPS := compositor wlterm wldemo wltest fbtest
+DESKTOP_APPS := compositor wlterm wldemo wltest fbtest greeter files settings
 ifeq ($(PROFILE),cloud)
 APPS := init poweroff mount netcfg login passwd mol man
 else ifeq ($(PROFILE),desktop)
@@ -348,15 +348,27 @@ $(SYSROOT)/lib/libwayland-server.a: $(SYSROOT)/lib/libffi.a $(POSIX)/ports/wayla
 bin/wltest: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wltest/wltest.c
 	mkdir -p bin
 	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wltest/wltest.c -lxdg-shell -lwayland-server -lwayland-client -lffi
-bin/compositor: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(wildcard $(POSIX)/apps/compositor/*.c)
+# the desktop's shared code: drawing, theme, keyboard layouts; ui.c for the Wayland programs
+KEYMAP_SRCS := $(POSIX)/console/keymap.c $(POSIX)/console/layouts.c
+DESK_SRCS := $(POSIX)/desktop/gfx.c $(POSIX)/desktop/theme.c $(KEYMAP_SRCS)
+DESK_DEPS := $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(DESK_SRCS) \
+	     $(wildcard $(POSIX)/desktop/*.h) $(POSIX)/console/keymap.h $(POSIX)/console/layouts.h
+DESK_CFLAGS := -O2 -Wall -I. -I$(POSIX)/desktop -I$(POSIX)/console -I$(SYSROOT)/include
+bin/compositor: $(DESK_DEPS) $(wildcard $(POSIX)/apps/compositor/*.[ch])
 	mkdir -p bin
-	$(SEL4CC) -O2 -g -Wall -I. -I$(SYSROOT)/include -o $@ $(wildcard $(POSIX)/apps/compositor/*.c) -lxdg-shell -lwayland-server -lffi
+	$(SEL4CC) $(DESK_CFLAGS) -g -o $@ $(wildcard $(POSIX)/apps/compositor/*.c) $(DESK_SRCS) -lxdg-shell -lwayland-server -lffi
+bin/files bin/settings: bin/%: $(DESK_DEPS) $(POSIX)/desktop/ui.c $$(wildcard $(POSIX)/apps/%/*.c)
+	mkdir -p bin
+	$(SEL4CC) $(DESK_CFLAGS) -Wl,-s -o $@ $(wildcard $(POSIX)/apps/$*/*.c) $(POSIX)/desktop/ui.c $(DESK_SRCS) -lxdg-shell -lwayland-client -lffi
+bin/greeter: $(DESK_DEPS) $(POSIX)/apps/greeter/greeter.c
+	mkdir -p bin
+	$(SEL4CC) $(DESK_CFLAGS) -Wl,-s -o $@ $(POSIX)/apps/greeter/greeter.c $(DESK_SRCS)
 bin/wldemo: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wldemo/wldemo.c
 	mkdir -p bin
 	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wldemo/wldemo.c -lxdg-shell -lwayland-client -lffi
-bin/wlterm: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c
+bin/wlterm: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(KEYMAP_SRCS) $(POSIX)/console/layouts.h
 	mkdir -p bin
-	$(SEL4CC) -O2 -g -Wall -I. -I$(POSIX)/console -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c -lxdg-shell -lwayland-client -lffi
+	$(SEL4CC) -O2 -g -Wall -I. -I$(POSIX)/console -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(KEYMAP_SRCS) -lxdg-shell -lwayland-client -lffi
 # --- system description + sDDF configuration patched into each ELF ---
 ifneq ($(ARCH),aarch64)
 # Switching consoles (make CONSOLE=serial|graphical) regenerates the system description
@@ -432,17 +444,25 @@ SYSFILES := etc/motd etc/profile etc/rc etc/zshrc etc/zprofile etc/zlogin etc/sh
 	    etc/resolv.conf usr/share/vim/vimrc etc/tests.sh bin/nc bin/testall bin/sel4-cc bin/sel4-c++
 endif
 INITFILES := etc/passwd:0644 etc/group:0644 etc/shadow:0600 etc/sudoers:0440 etc/netcfg.conf:0644 etc/hosts:0644
-HOMES := user:1000
+HOMES := user:1000 $(if $(filter desktop,$(PROFILE)),x:1002)
+# PROFILE=desktop adds its test account (desktop/accounts) to new and existing disks alike
+ACCOUNTS := $(if $(filter desktop,$(PROFILE)),$(POSIX)/desktop/accounts)
 EXTRA_BINS ?=
 LINKS ?=
 install.stamp: $(DISK) $(SKARNET_BUILT) $(BINS) $(foreach b,$(EXTRA_BINS),$(firstword $(subst :, ,$(b)))) $(INSTALL_EXTRA_DEPS) \
-	       $(addprefix $(POSIX)/rootfs/,$(SYSFILES)) $(addprefix $(POSIX)/rootfs/,$(foreach i,$(INITFILES),$(firstword $(subst :, ,$(i))))) $(shell find $(POSIX)/rootfs/etc/s6-rc -type f)
+	       $(addprefix $(POSIX)/rootfs/,$(SYSFILES)) $(addprefix $(POSIX)/rootfs/,$(foreach i,$(INITFILES),$(firstword $(subst :, ,$(i))))) $(shell find $(POSIX)/rootfs/etc/s6-rc -type f) \
+	       $(if $(ACCOUNTS),$(wildcard $(ACCOUNTS)/*) $(POSIX)/tools/merge_accounts.py)
 	set -e; \
 	python3 -c 'import fcntl,sys; fcntl.lockf(open(sys.argv[1],"r+b"), fcntl.LOCK_EX | fcntl.LOCK_NB)' $(DISK) 2>/dev/null \
 		|| { echo "ERROR: $(DISK) is in use (QEMU running?): close it and run make again"; exit 1; }; \
 	part1=$$(python3 -c 'import sys; m=open(sys.argv[1],"rb").read(512); print(int.from_bytes(m[458:462],"little")//2048)' $(DISK)); \
 	[ $$part1 -ge $(EXT2_MB) ] || echo "NOTE: the ext2 partition of $(DISK) has $$part1 MiB (new disks: $(EXT2_MB)): make disk-grow"; \
 	dd if=$(DISK) of=part.img bs=1M skip=1 count=$$part1 conv=sparse status=none; \
+	rm -f accounts.*; \
+	if [ -n "$(ACCOUNTS)" ]; then for f in passwd group shadow; do \
+	  if debugfs -R "stat /etc/$$f" part.img 2>&1 | grep -q "not found"; then cp $(POSIX)/rootfs/etc/$$f accounts.$$f.base; \
+	  else debugfs -R "dump /etc/$$f accounts.$$f.base" part.img >/dev/null 2>&1; fi; \
+	  python3 $(POSIX)/tools/merge_accounts.py $$f accounts.$$f.base $(ACCOUNTS)/$$f accounts.$$f; done; fi; \
 	{ echo "mkdir /sbin"; echo "mkdir /mnt"; echo "mkdir /run"; echo "mkdir /ram"; \
 	  for b in $(BINS) $(EXTRA_BINS); do \
 	    src=$${b%%:*}; name=$$(basename $${b##*:}); dir=/bin; \
@@ -485,18 +505,20 @@ install.stamp: $(DISK) $(SKARNET_BUILT) $(BINS) $(foreach b,$(EXTRA_BINS),$(firs
 	    echo "rm /etc/ro-root"; echo "write /dev/null /etc/ro-root"; echo "sif /etc/ro-root mode 0100644"; \
 	  fi; \
 	  for i in $(INITFILES); do f=$${i%%:*}; \
-	    if debugfs -R "stat /$$f" part.img 2>&1 | grep -q "not found"; then \
+	    if [ -f accounts.$${f##*/} ]; then echo "rm /$$f"; echo "write accounts.$${f##*/} /$$f"; \
+	    elif debugfs -R "stat /$$f" part.img 2>&1 | grep -q "not found"; then \
 	      echo "write $(POSIX)/rootfs/$$f /$$f"; fi; \
 	    echo "sif /$$f mode 0100$${i##*:}"; echo "sif /$$f uid 0"; echo "sif /$$f gid 0"; done; \
 	} > install.cmds.0; \
 	awk '{ print } $$1 == "write" { print "sif " $$3 " uid 0"; print "sif " $$3 " gid 0" } \
 	     $$1 == "mkdir" { print "sif " $$2 " uid 0"; print "sif " $$2 " gid 0" }' install.cmds.0 > install.cmds; \
+	for h in $(HOMES); do echo "mkdir /home/$${h%%:*}"; done >> install.cmds; \
 	(cd $(POSIX)/rootfs && find . -mindepth 1 -type d | sed 's|^\.||') | while read d; do \
 	  echo "mkdir $$d"; echo "sif $$d uid 0"; echo "sif $$d gid 0"; echo "sif $$d mode 040755"; done >> install.cmds; \
 	printf '%s\n' "sif /tmp mode 041777" "sif /dev/shm mode 041777" "sif /root mode 040700" $(foreach h,$(HOMES),"sif /home/$(word 1,$(subst :, ,$(h))) uid $(word 2,$(subst :, ,$(h)))" "sif /home/$(word 1,$(subst :, ,$(h))) gid $(word 2,$(subst :, ,$(h)))" "sif /home/$(word 1,$(subst :, ,$(h))) mode 040700") >> install.cmds; \
 	debugfs -w -f install.cmds part.img >/dev/null 2>install.log || { cat install.log; exit 1; }; \
 	dd if=part.img of=$(DISK) bs=1M seek=1 conv=notrunc status=none; \
-	rm part.img; touch $@; \
+	rm -f part.img accounts.*; touch $@; \
 	echo "installed in /bin: $(APPS) $(foreach b,$(EXTRA_BINS),$(lastword $(subst :, ,$(b)))) + $$(wc -l < coreutils/programs.txt) coreutils programs"
 
 cloud.img: $(IMAGE_FILE) install.stamp $(POSIX)/tools/mkcloudimg.sh

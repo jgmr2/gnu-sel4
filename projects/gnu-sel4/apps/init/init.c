@@ -2,6 +2,9 @@
  * GNU/seL4 init (pid 1): runs /etc/rc (services, such as 9pd) and keeps a
  * login prompt (/bin/login) on the console, starting it again when the session
  * ends. Without /bin/login: root's shell from /etc/passwd (or /bin/sh).
+ * With a screen (/dev/fb0) and /bin/greeter, the graphical login takes the place of
+ * /bin/login; it exits 2 to leave the console to /bin/login once (Ctrl+Alt+F1), and if it
+ * keeps failing, init goes back to /bin/login for good.
  * Like getty, each login is a session of its own with the console as its controlling
  * terminal (job control: Ctrl-Z, fg, bg); when it ends, the console is free for the next.
  * posix_server reaps orphaned processes, so no wait is needed here.
@@ -45,13 +48,20 @@ int main(void)
         pid_t pid = run("/bin/sh", rc, 0);
         while (pid > 0 && waitpid(pid, NULL, 0) < 0) ;
     }
+    int greeter_fails = 0, text_once = 0;
     for (;;) {
         /* the console: login (it becomes the user and starts its shell); without it, root's
          * shell per /etc/passwd (argv[0] starting with "-" = login shell) */
         static char shell[256], arg0[64];
         char *login[] = { "login", NULL };
         pid_t pid;
-        if (access("/bin/login", X_OK) == 0) {
+        int graphical = !text_once && greeter_fails < 3 && access("/dev/fb0", F_OK) == 0 &&
+                        access("/bin/greeter", X_OK) == 0;
+        text_once = 0;
+        if (graphical) {
+            char *greeter[] = { "greeter", NULL };
+            pid = run("/bin/greeter", greeter, 1);
+        } else if (access("/bin/login", X_OK) == 0) {
             pid = run("/bin/login", login, 1);
         } else {
             struct passwd *pw = getpwuid(0);
@@ -64,6 +74,11 @@ int main(void)
         if (pid < 0) { sleep(1); continue; }
         int st;
         while (wait(&st) != pid) ;
+        if (graphical) {
+            int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+            if (code == 2) text_once = 1;
+            else greeter_fails = code == 0 ? 0 : greeter_fails + 1;
+        }
         sleep(1);                           /* avoid a tight loop if the shell fails */
     }
 }

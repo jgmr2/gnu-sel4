@@ -1,16 +1,18 @@
 /*
- * US & Latin American (latam) keyboard layouts with dead keys (´, ¨) and AltGr.
+ * Keyboard decoding: modifiers, dead keys (´ ¨ ` ^ ~), AltGr and terminal sequences over the
+ * layouts of layouts.c.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include "keymap.h"
+#include "layouts.h"
 
 static keymap_send_fn k_send;
 static keymap_vt_fn k_vt;
 static int cur_layout = LAYOUT_LATAM;
 
 static bool shift_l, shift_r, ctrl, alt, altgr, caps, e0;
-static uint8_t dead;        /* 0 = none, 1 = acute (´), 2 = diaeresis (¨) */
+static uint16_t dead;       /* 0 or the KD_* dead key waiting for its letter */
 
 void keymap_set_callbacks(keymap_send_fn send_fn, keymap_vt_fn vt_fn)
 {
@@ -18,8 +20,25 @@ void keymap_set_callbacks(keymap_send_fn send_fn, keymap_vt_fn vt_fn)
     k_vt = vt_fn;
 }
 
-void keymap_set_layout(int layout) { cur_layout = layout ? LAYOUT_LATAM : LAYOUT_US; dead = 0; }
+void keymap_set_layout(int layout)
+{
+    if (layout >= 0 && layout < LAYOUT_COUNT) cur_layout = layout;
+    dead = 0;
+}
 int  keymap_get_layout(void) { return cur_layout; }
+static int valid(int l) { return l >= 0 && l < LAYOUT_COUNT ? l : LAYOUT_US; }
+const char *keymap_layout_code(int l) { return kb_layouts[valid(l)].code; }
+const char *keymap_layout_name(int l) { return kb_layouts[valid(l)].name; }
+const char *keymap_layout_short(int l) { return kb_layouts[valid(l)].short_name; }
+int keymap_layout_by_code(const char *code)
+{
+    for (int i = 0; i < LAYOUT_COUNT; i++) {      /* no libc in the console driver: by hand */
+        const char *a = kb_layouts[i].code, *b = code;
+        while (*a && *a == *b) a++, b++;
+        if (!*a && (!*b || *b == '\n' || *b == ',')) return i;
+    }
+    return -1;
+}
 
 static void emit(const char *s, size_t n) { if (k_send && n) k_send(s, n); }
 static void emit_str(const char *s) { size_t n = 0; while (s[n]) n++; emit(s, n); }
@@ -42,67 +61,37 @@ static void emit_utf8(uint32_t cp)
     }
 }
 
-/* US layout (Set 1 scancodes 0..0x57) */
-static const uint16_t us_norm[128] = {
-    0, 27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 127, '\t',
-    'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\r', 0, 'a', 's',
-    'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v',
-    'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.', 0, 0, '\\',
-};
-static const uint16_t us_shift[128] = {
-    0, 27, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 127, '\t',
-    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\r', 0, 'A', 'S',
-    'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|', 'Z', 'X', 'C', 'V',
-    'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.', 0, 0, '|',
-};
-
-/* Latin American layout: 0x0101 = dead acute (´), 0x0102 = dead diaeresis (¨) */
-#define DEAD_ACUTE 0x0101
-#define DEAD_DIAER 0x0102
-static const uint16_t la_norm[128] = {
-    0, 27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', 0xbf /* ¿ */, 127, '\t',
-    'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', DEAD_ACUTE, '+', '\r', 0, 'a', 's',
-    'd', 'f', 'g', 'h', 'j', 'k', 'l', 0xf1 /* ñ */, '{', '|', 0, '}', 'z', 'x', 'c', 'v',
-    'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.', 0, 0, '<',
-};
-static const uint16_t la_shift[128] = {
-    0, 27, '!', '"', '#', '$', '%', '&', '/', '(', ')', '=', '?', 0xa1 /* ¡ */, 127, '\t',
-    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', DEAD_DIAER, '*', '\r', 0, 'A', 'S',
-    'D', 'F', 'G', 'H', 'J', 'K', 'L', 0xd1 /* Ñ */, '[', 0xb0 /* ° */, 0, ']', 'Z', 'X', 'C', 'V',
-    'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' ', 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
-    '2', '3', '0', '.', 0, 0, '>',
-};
-static const uint16_t la_altgr[128] = {
-    0, 0, 0, '@', 0, 0, 0, 0, 0, 0, 0, 0, '\\', 0, 0, 0,
-    '@', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '~', 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, '^', 0xac /* ¬ */, 0, '`', 0, 0, 0, 0,
-    0, 0, 0, 0, 0, '\\', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-};
-
-static uint32_t apply_dead(uint8_t d, uint32_t c)
+/* A dead key and the letter after it: the accented letter, or 0 */
+static uint32_t apply_dead(uint16_t d, uint32_t c)
 {
-    if (d == 1) {
-        switch (c) {
-        case 'a': return 0xe1; case 'e': return 0xe9; case 'i': return 0xed;
-        case 'o': return 0xf3; case 'u': return 0xfa;
-        case 'A': return 0xc1; case 'E': return 0xc9; case 'I': return 0xcd;
-        case 'O': return 0xd3; case 'U': return 0xda;
-        case ' ': return '\'';
-        }
-    } else if (d == 2) {
-        switch (c) {
-        case 'u': return 0xfc; case 'U': return 0xdc;
-        case ' ': return '"';
-        }
-    }
+    static const char base[] = "aeiouyAEIOUYncNC";
+    static const uint16_t comp[5][16] = {
+        /*  a     e     i     o     u     y     A     E     I     O     U     Y     n  c  N  C */
+        { 0xe1, 0xe9, 0xed, 0xf3, 0xfa, 0xfd, 0xc1, 0xc9, 0xcd, 0xd3, 0xda, 0xdd, 0, 0xe7, 0, 0xc7 },
+        { 0xe4, 0xeb, 0xef, 0xf6, 0xfc, 0xff, 0xc4, 0xcb, 0xcf, 0xd6, 0xdc, 0, 0, 0, 0, 0 },
+        { 0xe0, 0xe8, 0xec, 0xf2, 0xf9, 0, 0xc0, 0xc8, 0xcc, 0xd2, 0xd9, 0, 0, 0, 0, 0 },
+        { 0xe2, 0xea, 0xee, 0xf4, 0xfb, 0, 0xc2, 0xca, 0xce, 0xd4, 0xdb, 0, 0, 0, 0, 0 },
+        { 0xe3, 0, 0, 0xf5, 0, 0, 0xc3, 0, 0, 0xd5, 0, 0, 0xf1, 0, 0xd1, 0 },
+    };
+    for (int i = 0; base[i]; i++)
+        if ((uint32_t)base[i] == c) return comp[d - KD_ACUTE][i];
     return 0;
+}
+
+/* What a dead key types by itself (before a space or a letter it does not go on) */
+static uint32_t dead_alone(uint16_t d)
+{
+    static const uint16_t latin[5] = { 0xb4, 0xa8, '`', '^', '~' };
+    static const uint16_t ascii[5] = { '\'', '"', '`', '^', '~' };
+    return (kb_layouts[cur_layout].ascii_dead ? ascii : latin)[d - KD_ACUTE];
+}
+
+/* Letters change case with Caps Lock (Latin-1 too: ñ, é, ü...) */
+static uint32_t caps_swap(uint32_t cp)
+{
+    if ((cp >= 'a' && cp <= 'z') || (cp >= 0xe0 && cp <= 0xfe && cp != 0xf7)) return cp - 32;
+    if ((cp >= 'A' && cp <= 'Z') || (cp >= 0xc0 && cp <= 0xde && cp != 0xd7)) return cp + 32;
+    return cp;
 }
 
 static void handle_scancode(uint8_t sc, bool ext, bool up, bool app_cursor)
@@ -118,7 +107,7 @@ static void handle_scancode(uint8_t sc, bool ext, bool up, bool app_cursor)
 
     /* Ctrl+Alt+Space toggles US <-> Latam layout */
     if (ctrl && alt && sc == 0x39) {
-        keymap_set_layout(cur_layout == LAYOUT_LATAM ? LAYOUT_US : LAYOUT_LATAM);
+        keymap_set_layout((cur_layout + 1) % LAYOUT_COUNT);
         return;
     }
 
@@ -156,29 +145,32 @@ static void handle_scancode(uint8_t sc, bool ext, bool up, bool app_cursor)
     if (sc == 0x57 || sc == 0x58) { emit_str(fkeys[10 + sc - 0x57]); return; }
 
     bool shift = shift_l || shift_r;
-    uint16_t cp = 0;
-    if (cur_layout == LAYOUT_LATAM) {
-        if (altgr && la_altgr[sc]) cp = la_altgr[sc];
-        else cp = (shift ? la_shift : la_norm)[sc];
-    } else {
-        cp = (shift ? us_shift : us_norm)[sc];
-    }
+    const struct kb_layout *L = &kb_layouts[cur_layout];
+    uint32_t cp = 0;
+    if (sc >= KB_KEYS) return;
+    if (altgr && L->altgr[sc]) cp = L->altgr[sc];
+    else cp = (shift ? L->shift : L->norm)[sc];
     if (!cp) return;
 
-    if (cp == DEAD_ACUTE) { dead = 1; return; }
-    if (cp == DEAD_DIAER) { dead = 2; return; }
-
-    if (caps) {
-        if (!shift && ((cp >= 'a' && cp <= 'z') || cp == 0xf1)) cp = (cp == 0xf1) ? 0xd1 : cp - 32;
-        else if (shift && ((cp >= 'A' && cp <= 'Z') || cp == 0xd1)) cp = (cp == 0xd1) ? 0xf1 : cp + 32;
+    if (cp >= KD_ACUTE && cp <= KD_TILDE) {
+        if (dead) {                         /* the same dead key twice: the accent by itself */
+            emit_utf8(dead_alone(dead));
+            dead = 0;
+            return;
+        }
+        dead = (uint16_t)cp;
+        return;
     }
+
+    if (caps) cp = caps_swap(cp);
 
     if (dead) {
         uint32_t comb = apply_dead(dead, cp);
-        uint8_t prev = dead;
+        uint16_t prev = dead;
         dead = 0;
         if (comb) { emit_utf8(comb); return; }
-        emit_utf8(prev == 1 ? 0xb4 : 0xa8);
+        emit_utf8(dead_alone(prev));
+        if (cp == ' ') return;
     }
 
     if (ctrl && cp < 128) {

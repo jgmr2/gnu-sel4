@@ -2,6 +2,8 @@
  * wlterm: native Wayland terminal emulator for GNU/seL4 (Phase 4).
  * Reuses console/term.c (xterm-256color), console/keymap.c (Latam/US),
  * and font_spleen.h over /dev/ptmx and wl_shm + xdg-shell.
+ *   wlterm [-t TITLE] [-a APP_ID] [-e PROGRAM ARGS...]   (default: $SHELL)
+ * The keyboard layout is the one the compositor announces (the XKB group of the modifiers).
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
@@ -17,6 +19,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xdg-shell-client-protocol.h>
@@ -34,9 +37,19 @@ static struct wl_surface *surf;
 static struct wl_buffer *wlbuf;
 static uint32_t *px;
 static size_t px_bytes;
-static int win_w = 640, win_h = 400, cols = 80, rows = 25;
+static int win_w = 800, win_h = 480, cols = 100, rows = 30;
 static int pty_fd = -1, dirty = 1, configured;
 static pid_t child_pid = -1;
+static char **run_argv;                 /* -e: the program to run instead of the shell */
+static int rep_key = -1;                /* key repeat (Wayland leaves it to the client) */
+static long rep_next;
+
+static long mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
 
 static const uint8_t *glyph(uint32_t ch)
 {
@@ -88,7 +101,7 @@ static void alloc_buffer(int w, int h)
     if (fd < 0 || ftruncate(fd, (off_t)px_bytes) < 0) { if (fd >= 0) close(fd); return; }
     px = mmap(NULL, px_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (px == MAP_FAILED) { px = NULL; close(fd); return; }
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) px[i] = 0xff1e2430U;
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) px[i] = 0xff141414U;   /* term.c DEF_BG */
 
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)px_bytes);
     wlbuf = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_ARGB8888);
@@ -118,13 +131,20 @@ static void present(void)
 
 static void kbd_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int fd, uint32_t sz) { (void)d; (void)k; (void)fmt; (void)sz; if (fd >= 0) close(fd); }
 static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) { (void)d; (void)k; (void)s; (void)sf; (void)keys; }
-static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) { (void)d; (void)k; (void)s; (void)sf; }
+static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) { (void)d; (void)k; (void)s; (void)sf; rep_key = -1; }
 static void kbd_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st)
 {
     (void)d; (void)k; (void)s; (void)t;
     keymap_evdev_key((uint16_t)key, (int32_t)st, term_app_cursor());
+    int modifier = key == 29 || key == 97 || key == 42 || key == 54 || key == 56 || key == 100 || key == 58;
+    if (st && !modifier) { rep_key = (int)key; rep_next = mono_ms() + 400; }
+    else if ((int)key == rep_key) rep_key = -1;
 }
-static void kbd_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lck, uint32_t grp) { (void)d; (void)k; (void)s; (void)dep; (void)lat; (void)lck; (void)grp; }
+static void kbd_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lck, uint32_t grp)
+{
+    (void)d; (void)k; (void)s; (void)dep; (void)lat; (void)lck;
+    keymap_set_layout((int)grp);
+}
 static void kbd_rep(void *d, struct wl_keyboard *k, int32_t rate, int32_t del) { (void)d; (void)k; (void)rate; (void)del; }
 static const struct wl_keyboard_listener kbd_lst = {
     .keymap = kbd_keymap, .enter = kbd_enter, .leave = kbd_leave,
@@ -207,6 +227,12 @@ static int spawn_shell(void)
         dup2(sfd, 0); dup2(sfd, 1); dup2(sfd, 2);
         if (sfd > 2) close(sfd);
         setenv("TERM", "xterm-256color", 1);
+        if (run_argv) {
+            execvp(run_argv[0], run_argv);
+            fprintf(stderr, "wlterm: %s: %s\n", run_argv[0], strerror(errno));
+            sleep(3);
+            _exit(127);
+        }
         const char *sh = getenv("SHELL");
         if (!sh || !*sh) sh = "/bin/zsh";
         execl(sh, sh, (char *)0);
@@ -219,8 +245,15 @@ static int spawn_shell(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    const char *title = "Terminal", *app_id = "wlterm";
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-t") && i + 1 < argc) title = argv[++i];
+        else if (!strcmp(argv[i], "-a") && i + 1 < argc) app_id = argv[++i];
+        else if (!strcmp(argv[i], "-e") && i + 1 < argc) { run_argv = &argv[i + 1]; break; }
+        else { fprintf(stderr, "usage: wlterm [-t TITLE] [-a APP_ID] [-e PROGRAM ARGS...]\n"); return 2; }
+    }
     if (!getenv("XDG_RUNTIME_DIR")) setenv("XDG_RUNTIME_DIR", "/tmp", 1);
     dpy = wl_display_connect(NULL);
     if (!dpy) { fprintf(stderr, "wlterm: cannot connect to Wayland display\n"); return 1; }
@@ -237,7 +270,8 @@ int main(void)
     xdg_surface_add_listener(xs, &xs_lst, NULL);
     struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
     xdg_toplevel_add_listener(tl, &tl_lst, NULL);
-    xdg_toplevel_set_title(tl, "GNU/seL4 Terminal");
+    xdg_toplevel_set_title(tl, title);
+    xdg_toplevel_set_app_id(tl, app_id);
     wl_surface_commit(surf);
 
     int wl_fd = wl_display_get_fd(dpy);
@@ -248,7 +282,13 @@ int main(void)
             { .fd = pty_fd, .events = POLLIN },
         };
         int nfds = (pty_fd >= 0) ? 2 : 1;
-        if (poll(pfds, nfds, -1) < 0) { if (errno == EINTR) continue; break; }
+        int timeout = -1;
+        if (rep_key >= 0) { long w = rep_next - mono_ms(); timeout = w > 0 ? (int)w : 0; }
+        if (poll(pfds, nfds, timeout) < 0) { if (errno == EINTR) continue; break; }
+        if (rep_key >= 0 && mono_ms() >= rep_next) {
+            keymap_evdev_key((uint16_t)rep_key, 2, term_app_cursor());
+            rep_next = mono_ms() + 40;
+        }
         if (pfds[0].revents & POLLIN) {
             if (wl_display_dispatch(dpy) < 0) break;
         }

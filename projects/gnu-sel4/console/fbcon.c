@@ -169,8 +169,8 @@ static void on_vt_switch(int vt)
 /* ---------------- input (x86 PS/2 or ARM64 virtio-input) ---------------- */
 
 #ifdef __x86_64__
-static uint8_t m_pkt[3];
-static int m_idx;
+static uint8_t m_pkt[4];
+static int m_idx, m_len = 3;            /* 4 with a wheel (IntelliMouse) */
 static uint8_t m_btns;
 
 static void i8042_wait_write(void) { for (int i = 0; i < 100000 && (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 2); i++); }
@@ -180,14 +180,16 @@ static void ps2_mouse_byte(uint8_t b)
 {
     if (m_idx == 0 && !(b & 0x08)) return;
     m_pkt[m_idx++] = b;
-    if (m_idx < 3) return;
+    if (m_idx < m_len) return;
     m_idx = 0;
     if (!fb_ipc) return;
     int32_t dx = (int32_t)(int8_t)m_pkt[1];
     int32_t dy = -(int32_t)(int8_t)m_pkt[2];
+    int32_t dz = m_len == 4 ? -(int32_t)(int8_t)(uint8_t)(m_pkt[3] << 4) / 16 : 0;  /* 4-bit, up > 0 */
     uint8_t btns = m_pkt[0] & 7;
     if (dx) fbcon_ring_push(&fb_ipc->mouse, EV_REL, REL_X, dx);
     if (dy) fbcon_ring_push(&fb_ipc->mouse, EV_REL, REL_Y, dy);
+    if (dz) fbcon_ring_push(&fb_ipc->mouse, EV_REL, REL_WHEEL, dz);
     static const uint16_t bcode[3] = { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
     for (int i = 0; i < 3; i++) {
         if ((btns ^ m_btns) & (1 << i))
@@ -198,6 +200,20 @@ static void ps2_mouse_byte(uint8_t b)
     microkit_notify(SERVER_CH);
 }
 
+/* PS/2 set 1 -> Linux evdev key codes: below 0x59 they are the same; the 0xe0-prefixed ones
+ * (arrows, AltGr, Super...) have codes of their own. 0 = none (the fake shifts of Print Screen) */
+static uint16_t set1_ext_to_evdev(uint8_t sc)
+{
+    switch (sc) {
+    case 0x1c: return 96;  case 0x1d: return 97;  case 0x35: return 98;  case 0x38: return 100;
+    case 0x47: return 102; case 0x48: return 103; case 0x49: return 104; case 0x4b: return 105;
+    case 0x4d: return 106; case 0x4f: return 107; case 0x50: return 108; case 0x51: return 109;
+    case 0x52: return 110; case 0x53: return 111; case 0x5b: return 125; case 0x5c: return 126;
+    case 0x5d: return 127;
+    }
+    return 0;
+}
+
 static void kbd_irq(void)
 {
     uint8_t st;
@@ -206,15 +222,33 @@ static void kbd_irq(void)
         if (st & 0x20) {
             ps2_mouse_byte(b);
         } else {
-            if (fb_ipc) {
-                fbcon_ring_push(&fb_ipc->kbd, EV_KEY, b & 0x7f, (b & 0x80) ? 0 : 1);
-                fbcon_ring_push(&fb_ipc->kbd, EV_SYN, SYN_REPORT, 0);
-                microkit_notify(SERVER_CH);
+            static bool ext;
+            if (b == 0xe0) {
+                ext = true;
+            } else if (fb_ipc) {
+                uint16_t code = ext ? set1_ext_to_evdev(b & 0x7f) : (uint16_t)(b & 0x7f);
+                ext = false;
+                if (code) {
+                    fbcon_ring_push(&fb_ipc->kbd, EV_KEY, code, (b & 0x80) ? 0 : 1);
+                    fbcon_ring_push(&fb_ipc->kbd, EV_SYN, SYN_REPORT, 0);
+                    microkit_notify(SERVER_CH);
+                }
             }
             if (!fb_ipc || !fb_ipc->fb_owner) keymap_ps2_scancode(b, term_app_cursor());
         }
     }
     flush_rx();
+}
+
+/* A command byte to the mouse, and its acknowledgement (0xfa) */
+static void mouse_cmd(uint8_t b)
+{
+    i8042_wait_write();
+    microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0xd4);
+    i8042_wait_write();
+    microkit_x86_ioport_write_8(IOPORT_DATA, 0x60, b);
+    i8042_wait_read();
+    microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
 }
 
 static void kbd_init(void)
@@ -230,11 +264,14 @@ static void kbd_init(void)
     i8042_wait_write();
     microkit_x86_ioport_write_8(IOPORT_DATA, 0x60, cfg);
     i8042_wait_write();
-    microkit_x86_ioport_write_8(IOPORT_CMD, 0x64, 0xd4);        /* mouse: enable data reporting */
-    i8042_wait_write();
-    microkit_x86_ioport_write_8(IOPORT_DATA, 0x60, 0xf4);
+    /* IntelliMouse: sample rates 200, 100, 80 turn on the wheel; the ID then reads 3 */
+    static const uint8_t magic[] = { 0xf3, 200, 0xf3, 100, 0xf3, 80 };
+    for (unsigned i = 0; i < sizeof magic; i++) mouse_cmd(magic[i]);
+    mouse_cmd(0xf2);
     i8042_wait_read();
-    microkit_x86_ioport_read_8(IOPORT_DATA, 0x60);
+    if (microkit_x86_ioport_read_8(IOPORT_CMD, 0x64) & 1)
+        m_len = microkit_x86_ioport_read_8(IOPORT_DATA, 0x60) == 3 ? 4 : 3;
+    mouse_cmd(0xf4);                                            /* mouse: enable data reporting */
 }
 #endif
 

@@ -59,6 +59,10 @@ struct linux_fb_fix {
     uint16_t capabilities, reserved[2];
 };
 
+/* Programs with the screen mapped (the greeter and the session's compositor may both have it):
+ * the text console comes back only when the last one closes */
+static int fb_maps;
+
 long fbdev_mmap_id(struct ofile *f)
 {
     if (!fb_base) return -ENODEV;
@@ -69,6 +73,7 @@ long fbdev_mmap_id(struct ofile *f)
         long r = mem_shm_truncate((int)id, sz);
         if (r < 0) { mem_shm_unref((int)id); return r; }
         f->ino = (uint32_t)id + 1;      /* 1-based so shm id 0 is valid */
+        fb_maps++;
     }
     struct fbcon_ipc *p = ipc();
     if (p) p->fb_owner = 1;
@@ -79,18 +84,20 @@ void fbdev_flush(struct ofile *f)
 {
     if (!fb_base || f->type != OF_FB || f->ino == 0) return;
     mem_shm_rw((int)(f->ino - 1), 0, (void *)fb_base, fb_bytes(), false);
+    struct fbcon_ipc *p = ipc();
+    if (p) p->fb_owner = 1;             /* whoever shows a frame has the screen */
 }
 
 void fbdev_close(struct ofile *f)
 {
     if (f->type != OF_FB) return;
     if (f->ino) {
-        fbdev_flush(f);
         mem_shm_unref((int)(f->ino - 1));
         f->ino = 0;
+        fb_maps--;
     }
     struct fbcon_ipc *p = ipc();
-    if (p && p->fb_owner) {
+    if (p && p->fb_owner && fb_maps <= 0) {
         p->fb_owner = 0;
         microkit_notify(FBCON_CH);
     }

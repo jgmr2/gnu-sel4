@@ -55,6 +55,13 @@ microkit-tool:
 	microkit/build-tool.sh
 
 export CONSOLE ?= $(if $(filter desktop,$(PROFILE)),graphical,serial)
+# The screen: none with the serial console; a window with the graphical one (tools/web/run.sh
+# passes VNC instead)
+ifeq ($(CONSOLE),graphical)
+DISPLAY_OPTS ?= -display gtk -vga none -device bochs-display,addr=0x5
+else
+DISPLAY_OPTS ?= -nographic
+endif
 SERIAL_OPTS ?= -serial mon:stdio
 
 run:
@@ -69,7 +76,7 @@ ifeq ($(PLATFORM),qemu-arm)
 else
 	qemu-system-x86_64 -machine q35 -accel kvm \
 		-cpu host,host-phys-bits=off,phys-bits=39,+fsgsbase,+pdpe1gb,+xsaveopt,+xsave,+vme,+invtsc \
-		-kernel $(BUILD_DIR)/sel4_32.elf -initrd $(IMAGE) -m 4G -nographic $(SERIAL_OPTS) \
+		-kernel $(BUILD_DIR)/sel4_32.elf -initrd $(IMAGE) -m 4G $(DISPLAY_OPTS) $(SERIAL_OPTS) \
 		-drive file=disk.img,format=raw,if=none,id=hd -device virtio-blk-pci,drive=hd,addr=0x3.0 \
 		-netdev user,id=net0,$(HOSTFWD) -device virtio-net-pci,netdev=net0,addr=0x4.0
 endif

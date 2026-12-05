@@ -1,5 +1,7 @@
 /*
- * Wayland globals & protocol handlers: wl_compositor, wl_shm, xdg_wm_base, wl_seat.
+ * The Wayland protocol: wl_compositor, wl_shm, xdg_wm_base and wl_seat. Keyboard events go to
+ * the focused window, pointer events to the window under the pointer (or the one a button went
+ * down in); the keyboard layout travels as the XKB group of wl_keyboard.modifiers.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
@@ -19,24 +21,49 @@ struct frame_cb {
     struct wl_list link;
 };
 
-static struct comp_window *win_for_surface(struct comp_surface *s)
+static int win_for_surface(struct comp_surface *s)
 {
     for (int i = 0; i < MAX_WINDOWS; i++)
-        if (G->wins[i].used && G->wins[i].surf == s) return &G->wins[i];
-    return NULL;
+        if (G->wins[i].used && G->wins[i].surf == s) return i;
+    return -1;
 }
+
+static int win_index(struct comp_window *w) { return w ? (int)(w - G->wins) : -1; }
 
 /* ---------------- wl_surface & wl_compositor ---------------- */
 
 static void surf_destroy(struct wl_client *cl, struct wl_resource *r) { (void)cl; wl_resource_destroy(r); }
+static void on_buf_gone(struct wl_listener *l, void *data)
+{
+    (void)data;
+    struct comp_surface *s = wl_container_of(l, s, buf_gone);
+    s->buf_res = NULL;
+    wl_list_remove(&l->link);
+    wl_list_init(&l->link);
+    G->dirty = true;
+}
+static void on_pending_gone(struct wl_listener *l, void *data)
+{
+    (void)data;
+    struct comp_surface *s = wl_container_of(l, s, pending_gone);
+    s->pending_buf = NULL;
+    wl_list_remove(&l->link);
+    wl_list_init(&l->link);
+}
+static void watch(struct wl_listener *l, struct wl_resource *buf)
+{
+    wl_list_remove(&l->link);
+    wl_list_init(&l->link);
+    if (buf) wl_resource_add_destroy_listener(buf, l);
+}
+
 static void surf_attach(struct wl_client *cl, struct wl_resource *r, struct wl_resource *buf, int32_t x, int32_t y)
 {
-    (void)cl;
+    (void)cl; (void)x; (void)y;
     struct comp_surface *s = wl_resource_get_user_data(r);
     s->pending_buf = buf;
-    s->pending_dx = x;
-    s->pending_dy = y;
     s->has_pending_buf = true;
+    watch(&s->pending_gone, buf);
 }
 static void surf_damage(struct wl_client *cl, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -66,12 +93,10 @@ static void surf_commit(struct wl_client *cl, struct wl_resource *r)
         if (s->buf_res && s->buf_res != s->pending_buf) wl_buffer_send_release(s->buf_res);
         s->buf_res = s->pending_buf;
         s->has_pending_buf = false;
-        struct comp_window *w = win_for_surface(s);
-        if (w && !w->mapped && s->buf_res) {
-            w->mapped = true;
-            G->focus_idx = (int)(w - G->wins);
-            render_layout(G);
-        }
+        watch(&s->buf_gone, s->buf_res);
+        watch(&s->pending_gone, NULL);
+        int i = win_for_surface(s);
+        if (i >= 0 && !G->wins[i].mapped && s->buf_res && G->wins[i].toplevel) wm_map(G, i);
         G->dirty = true;
     }
 }
@@ -89,10 +114,12 @@ static const struct wl_surface_interface surf_impl = {
 static void on_surf_destroy(struct wl_resource *r)
 {
     struct comp_surface *s = wl_resource_get_user_data(r);
-    struct comp_window *w = win_for_surface(s);
-    if (w) { w->used = false; w->mapped = false; render_layout(G); }
+    int i = win_for_surface(s);
+    if (i >= 0) wm_remove(G, i);
     struct frame_cb *cb, *tmp;
     wl_list_for_each_safe(cb, tmp, &s->frame_cbs, link) wl_resource_destroy(cb->res);
+    watch(&s->buf_gone, NULL);
+    watch(&s->pending_gone, NULL);
     free(s);
 }
 
@@ -101,6 +128,10 @@ static void comp_create_surface(struct wl_client *cl, struct wl_resource *r, uin
     struct comp_surface *s = calloc(1, sizeof *s);
     if (!s) return;
     wl_list_init(&s->frame_cbs);
+    s->buf_gone.notify = on_buf_gone;
+    s->pending_gone.notify = on_pending_gone;
+    wl_list_init(&s->buf_gone.link);
+    wl_list_init(&s->pending_gone.link);
     s->res = wl_resource_create(cl, &wl_surface_interface, wl_resource_get_version(r), id);
     wl_resource_set_implementation(s->res, &surf_impl, s, on_surf_destroy);
 }
@@ -128,8 +159,31 @@ static void tl_set_title(struct wl_client *cl, struct wl_resource *r, const char
     struct comp_window *w = wl_resource_get_user_data(r);
     if (w && t) { snprintf(w->title, sizeof w->title, "%s", t); G->dirty = true; }
 }
+static void tl_set_app_id(struct wl_client *cl, struct wl_resource *r, const char *id)
+{
+    (void)cl;
+    struct comp_window *w = wl_resource_get_user_data(r);
+    if (w && id) { snprintf(w->app_id, sizeof w->app_id, "%s", id); G->dirty = true; }
+}
+static void tl_set_max(struct wl_client *cl, struct wl_resource *r)
+{
+    (void)cl;
+    struct comp_window *w = wl_resource_get_user_data(r);
+    if (w && !w->maximized) wm_toggle_max(G, win_index(w));
+}
+static void tl_unset_max(struct wl_client *cl, struct wl_resource *r)
+{
+    (void)cl;
+    struct comp_window *w = wl_resource_get_user_data(r);
+    if (w && w->maximized) wm_toggle_max(G, win_index(w));
+}
+static void tl_set_min(struct wl_client *cl, struct wl_resource *r)
+{
+    (void)cl;
+    struct comp_window *w = wl_resource_get_user_data(r);
+    if (w && w->mapped) wm_minimize(G, win_index(w));
+}
 static void tl_noop_res(struct wl_client *cl, struct wl_resource *r, struct wl_resource *o) { (void)cl; (void)r; (void)o; }
-static void tl_noop_str(struct wl_client *cl, struct wl_resource *r, const char *s) { (void)cl; (void)r; (void)s; }
 static void tl_noop_2i(struct wl_client *cl, struct wl_resource *r, int32_t a, int32_t b) { (void)cl; (void)r; (void)a; (void)b; }
 static void tl_noop_0(struct wl_client *cl, struct wl_resource *r) { (void)cl; (void)r; }
 static void tl_noop_u(struct wl_client *cl, struct wl_resource *r, struct wl_resource *s, uint32_t ser) { (void)cl; (void)r; (void)s; (void)ser; }
@@ -138,17 +192,17 @@ static void tl_winmenu(struct wl_client *cl, struct wl_resource *r, struct wl_re
 static void tl_fs(struct wl_client *cl, struct wl_resource *r, struct wl_resource *o) { (void)cl; (void)r; (void)o; }
 
 static const struct xdg_toplevel_interface tl_impl = {
-    .destroy = tl_destroy, .set_parent = tl_noop_res, .set_title = tl_set_title, .set_app_id = tl_noop_str,
+    .destroy = tl_destroy, .set_parent = tl_noop_res, .set_title = tl_set_title, .set_app_id = tl_set_app_id,
     .show_window_menu = tl_winmenu, .move = tl_noop_u, .resize = tl_resize,
     .set_max_size = tl_noop_2i, .set_min_size = tl_noop_2i,
-    .set_maximized = tl_noop_0, .unset_maximized = tl_noop_0,
-    .set_fullscreen = tl_fs, .unset_fullscreen = tl_noop_0, .set_minimized = tl_noop_0,
+    .set_maximized = tl_set_max, .unset_maximized = tl_unset_max,
+    .set_fullscreen = tl_fs, .unset_fullscreen = tl_noop_0, .set_minimized = tl_set_min,
 };
 
 static void on_tl_destroy(struct wl_resource *r)
 {
     struct comp_window *w = wl_resource_get_user_data(r);
-    if (w) { w->used = false; w->mapped = false; render_layout(G); }
+    if (w && w->used) wm_remove(G, win_index(w));
 }
 
 static void xs_destroy(struct wl_client *cl, struct wl_resource *r) { (void)cl; wl_resource_destroy(r); }
@@ -157,12 +211,14 @@ static void xs_get_tl(struct wl_client *cl, struct wl_resource *r, uint32_t id)
     struct comp_window *w = wl_resource_get_user_data(r);
     w->toplevel = wl_resource_create(cl, &xdg_toplevel_interface, wl_resource_get_version(r), id);
     wl_resource_set_implementation(w->toplevel, &tl_impl, w, on_tl_destroy);
-    struct wl_array st;
-    wl_array_init(&st);
-    xdg_toplevel_send_configure(w->toplevel, w->w - 2, w->h - TITLEBAR_H - 2, &st);
-    wl_array_release(&st);
-    w->cfg_serial = wl_display_next_serial(G->dpy);
-    xdg_surface_send_configure(r, w->cfg_serial);
+    /* a free window: 0x0, the program picks its size (wm_map fits the frame to it) */
+    if (wm_tiled(G, w)) {
+        w->cfg_w = w->cfg_h = -1;
+        wm_configure(G, win_index(w));
+    } else {
+        w->cfg_w = w->cfg_h = 0;
+        proto_configure(G, win_index(w), 0, 0, 0);
+    }
 }
 static void xs_get_popup(struct wl_client *cl, struct wl_resource *r, uint32_t id, struct wl_resource *p, struct wl_resource *pos) { (void)cl; (void)r; (void)id; (void)p; (void)pos; }
 static void xs_geom(struct wl_client *cl, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)cl; (void)r; (void)x; (void)y; (void)w; (void)h; }
@@ -178,15 +234,9 @@ static void wm_pos(struct wl_client *cl, struct wl_resource *r, uint32_t id) { (
 static void wm_get_xs(struct wl_client *cl, struct wl_resource *r, uint32_t id, struct wl_resource *surf_res)
 {
     struct comp_surface *s = wl_resource_get_user_data(surf_res);
-    struct comp_window *w = NULL;
-    for (int i = 0; i < MAX_WINDOWS; i++) if (!G->wins[i].used) { w = &G->wins[i]; break; }
-    if (!w) return;
-    memset(w, 0, sizeof *w);
-    w->used = true;
-    w->surf = s;
-    w->x = GAP_PX; w->y = TOPBAR_H + GAP_PX;
-    w->w = (int)G->fb_w - 2 * GAP_PX;
-    w->h = (int)G->fb_h - TOPBAR_H - 2 * GAP_PX;
+    int i = wm_new(G, s);
+    if (i < 0) { wl_resource_post_no_memory(r); return; }
+    struct comp_window *w = &G->wins[i];
     w->xdg_surf = wl_resource_create(cl, &xdg_surface_interface, wl_resource_get_version(r), id);
     wl_resource_set_implementation(w->xdg_surf, &xs_impl, w, NULL);
 }
@@ -229,7 +279,9 @@ static void seat_get_kbd(struct wl_client *cl, struct wl_resource *r, uint32_t i
     wl_list_insert(&G->kbd_res, &sr->link);
     if (G->xkb_fd >= 0)
         wl_keyboard_send_keymap(sr->res, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, G->xkb_fd, G->xkb_size);
-    wl_keyboard_send_repeat_info(sr->res, 25, 400);
+    if (wl_resource_get_version(sr->res) >= 4) wl_keyboard_send_repeat_info(sr->res, 25, 400);
+    wl_keyboard_send_modifiers(sr->res, wl_display_next_serial(G->dpy), 0, 0, 0,
+                               (uint32_t)G->th.kb[G->kb_idx]);
 }
 static void seat_get_touch(struct wl_client *cl, struct wl_resource *r, uint32_t id) { (void)cl; (void)r; (void)id; }
 static const struct wl_seat_interface seat_impl = {
@@ -273,31 +325,141 @@ void proto_send_frames(struct comp *c, uint32_t msec)
     }
 }
 
-void proto_send_key(struct comp *c, uint32_t key, uint32_t state, uint32_t msec)
+static struct wl_client *client_of(struct comp *c, int win)
 {
-    if (c->focus_idx < 0 || !c->wins[c->focus_idx].used || !c->wins[c->focus_idx].surf) return;
-    struct wl_client *cl = wl_resource_get_client(c->wins[c->focus_idx].surf->res);
-    uint32_t ser = wl_display_next_serial(c->dpy);
-    struct seat_res *sr;
-    wl_list_for_each(sr, &c->kbd_res, link) {
-        if (wl_resource_get_client(sr->res) == cl)
-            wl_keyboard_send_key(sr->res, ser, msec, key, state);
-    }
+    if (win < 0 || !c->wins[win].used || !c->wins[win].surf) return NULL;
+    return wl_resource_get_client(c->wins[win].surf->res);
 }
 
-void proto_send_pointer(struct comp *c, int32_t x, int32_t y, uint32_t btn, uint32_t state, uint32_t msec)
+void proto_send_key(struct comp *c, uint32_t key, uint32_t state)
 {
-    if (c->focus_idx < 0 || !c->wins[c->focus_idx].used || !c->wins[c->focus_idx].surf) return;
-    struct comp_window *w = &c->wins[c->focus_idx];
-    struct wl_client *cl = wl_resource_get_client(w->surf->res);
-    wl_fixed_t sx = wl_fixed_from_int(x - (w->x + 1));
-    wl_fixed_t sy = wl_fixed_from_int(y - (w->y + TITLEBAR_H));
+    struct wl_client *cl = client_of(c, c->focus);
+    if (!cl) return;
+    uint32_t ser = wl_display_next_serial(c->dpy), t = (uint32_t)now_ms();
     struct seat_res *sr;
-    wl_list_for_each(sr, &c->ptr_res, link) {
-        if (wl_resource_get_client(sr->res) != cl) continue;
-        wl_pointer_send_motion(sr->res, msec, sx, sy);
-        if (btn)
-            wl_pointer_send_button(sr->res, wl_display_next_serial(c->dpy), msec, btn, state);
-        wl_pointer_send_frame(sr->res);
+    wl_list_for_each(sr, &c->kbd_res, link)
+        if (wl_resource_get_client(sr->res) == cl) wl_keyboard_send_key(sr->res, ser, t, key, state);
+}
+
+/* Focus moves: the old window lets go of the modifiers still held (Alt of Alt+Tab), so its
+ * keymap does not think they stay down */
+void proto_kbd_focus(struct comp *c, int old_win, int new_win)
+{
+    static const int mods[] = { 29, 97, 42, 54, 56, 100, 125, 126 };
+    struct wl_client *ocl = client_of(c, old_win), *ncl = client_of(c, new_win);
+    struct seat_res *sr;
+    struct wl_array keys;
+    wl_array_init(&keys);
+    wl_list_for_each(sr, &c->kbd_res, link) {
+        struct wl_client *cl = wl_resource_get_client(sr->res);
+        if (ocl && cl == ocl && ocl != ncl) {
+            for (unsigned k = 0; k < sizeof mods / sizeof *mods; k++)
+                if (key_held(c, mods[k]))
+                    wl_keyboard_send_key(sr->res, wl_display_next_serial(c->dpy), (uint32_t)now_ms(), (uint32_t)mods[k], 0);
+            wl_keyboard_send_leave(sr->res, wl_display_next_serial(c->dpy), c->wins[old_win].surf->res);
+        }
+        if (ncl && cl == ncl && ocl != ncl)
+            wl_keyboard_send_enter(sr->res, wl_display_next_serial(c->dpy), c->wins[new_win].surf->res, &keys);
     }
+    wl_array_release(&keys);
+}
+
+void proto_send_layout(struct comp *c)
+{
+    struct seat_res *sr;
+    wl_list_for_each(sr, &c->kbd_res, link)
+        wl_keyboard_send_modifiers(sr->res, wl_display_next_serial(c->dpy), 0, 0, 0, (uint32_t)c->th.kb[c->kb_idx]);
+}
+
+static void ptr_each(struct comp *c, int win, void (*fn)(struct comp *, struct wl_resource *, int, void *), void *arg)
+{
+    struct wl_client *cl = client_of(c, win);
+    if (!cl) return;
+    struct seat_res *sr;
+    wl_list_for_each(sr, &c->ptr_res, link)
+        if (wl_resource_get_client(sr->res) == cl) fn(c, sr->res, win, arg);
+}
+
+static void local(struct comp *c, int win, wl_fixed_t *sx, wl_fixed_t *sy)
+{
+    int x, y, w, h;
+    wm_client_rect(&c->wins[win], &x, &y, &w, &h);
+    *sx = wl_fixed_from_int(c->ptr_x - x);
+    *sy = wl_fixed_from_int(c->ptr_y - y);
+}
+
+static void frame(struct wl_resource *r) { if (wl_resource_get_version(r) >= 5) wl_pointer_send_frame(r); }
+
+static void do_leave(struct comp *c, struct wl_resource *r, int win, void *a)
+{
+    (void)a;
+    wl_pointer_send_leave(r, wl_display_next_serial(c->dpy), c->wins[win].surf->res);
+    frame(r);
+}
+static void do_enter(struct comp *c, struct wl_resource *r, int win, void *a)
+{
+    (void)a;
+    wl_fixed_t sx, sy;
+    local(c, win, &sx, &sy);
+    wl_pointer_send_enter(r, wl_display_next_serial(c->dpy), c->wins[win].surf->res, sx, sy);
+    frame(r);
+}
+static void do_motion(struct comp *c, struct wl_resource *r, int win, void *a)
+{
+    (void)a;
+    wl_fixed_t sx, sy;
+    local(c, win, &sx, &sy);
+    wl_pointer_send_motion(r, (uint32_t)now_ms(), sx, sy);
+    frame(r);
+}
+static void do_button(struct comp *c, struct wl_resource *r, int win, void *a)
+{
+    (void)win;
+    const uint32_t *b = a;
+    wl_pointer_send_button(r, wl_display_next_serial(c->dpy), (uint32_t)now_ms(), b[0], b[1]);
+    frame(r);
+}
+static void do_axis(struct comp *c, struct wl_resource *r, int win, void *a)
+{
+    (void)c; (void)win;
+    int steps = *(int *)a;
+    wl_pointer_send_axis(r, (uint32_t)now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(steps * 10));
+    frame(r);
+}
+
+void proto_ptr_focus(struct comp *c, int win)
+{
+    if (win == c->ptr_win) return;
+    if (c->ptr_win >= 0) ptr_each(c, c->ptr_win, do_leave, NULL);
+    c->ptr_win = win;
+    if (win >= 0) ptr_each(c, win, do_enter, NULL);
+}
+
+void proto_ptr_motion(struct comp *c) { if (c->ptr_win >= 0) ptr_each(c, c->ptr_win, do_motion, NULL); }
+
+void proto_ptr_button(struct comp *c, uint32_t btn, uint32_t state)
+{
+    uint32_t b[2] = { btn, state };
+    if (c->ptr_win >= 0) ptr_each(c, c->ptr_win, do_button, b);
+}
+
+void proto_ptr_axis(struct comp *c, int steps) { if (c->ptr_win >= 0) ptr_each(c, c->ptr_win, do_axis, &steps); }
+
+void proto_configure(struct comp *c, int i, int w, int h, int flags)
+{
+    struct comp_window *win = &c->wins[i];
+    struct wl_array states;
+    wl_array_init(&states);
+    uint32_t *st;
+    if ((flags & 1) && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_MAXIMIZED;
+    if ((flags & 4) && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_ACTIVATED;
+    if ((flags & 2) && wl_resource_get_version(win->toplevel) >= 2) {
+        static const uint32_t tiled[] = { XDG_TOPLEVEL_STATE_TILED_LEFT, XDG_TOPLEVEL_STATE_TILED_RIGHT,
+                                          XDG_TOPLEVEL_STATE_TILED_TOP, XDG_TOPLEVEL_STATE_TILED_BOTTOM };
+        for (int k = 0; k < 4; k++)
+            if ((st = wl_array_add(&states, sizeof *st))) *st = tiled[k];
+    }
+    xdg_toplevel_send_configure(win->toplevel, w, h, &states);
+    wl_array_release(&states);
+    xdg_surface_send_configure(win->xdg_surf, wl_display_next_serial(c->dpy));
 }

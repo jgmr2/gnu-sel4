@@ -1,17 +1,17 @@
 /*
- * Framebuffer renderer, i3-style tiling + floating layout, Spleen text, and cursor.
+ * Drawing the screen: wallpaper (drawn once per theme), windows in stacking order with their
+ * title bars, the shell (taskbar and menus) and the pointer, then FBIOPAN_DISPLAY.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include "compositor.h"
-#include "font_spleen.h"
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <xdg-shell-server-protocol.h>
 
 struct fb_var {
     uint32_t xres, yres, xv, yv, xo, yo, bpp, gray;
@@ -29,76 +29,9 @@ struct fb_fix {
     uint16_t cap, res[2];
 };
 
-static void fill_rect(struct comp *c, int x, int y, int w, int h, uint32_t col)
-{
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
-    if (x + w > (int)c->fb_w) w = (int)c->fb_w - x;
-    if (y + h > (int)c->fb_h) h = (int)c->fb_h - y;
-    for (int r = 0; r < h; r++) {
-        uint32_t *dst = c->fb + (size_t)(y + r) * c->fb_stride + x;
-        for (int i = 0; i < w; i++) dst[i] = col;
-    }
-}
-
-static const uint8_t *glyph(uint32_t ch)
-{
-    int lo = 0, hi = FONT_N - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        if (font_cp[mid] == ch) return font_bits[mid];
-        if (font_cp[mid] < ch) lo = mid + 1; else hi = mid - 1;
-    }
-    return font_bits[0];
-}
-
-static void draw_text(struct comp *c, int x, int y, const char *s, uint32_t fg)
-{
-    for (; *s; s++, x += FONT_W) {
-        if (x + FONT_W > (int)c->fb_w) break;
-        const uint8_t *g = glyph((uint8_t)*s);
-        for (int r = 0; r < FONT_H && y + r < (int)c->fb_h; r++) {
-            if (y + r < 0) continue;
-            uint32_t *dst = c->fb + (size_t)(y + r) * c->fb_stride + x;
-            uint8_t bits = g[r];
-            for (int col = 0; col < FONT_W && x + col < (int)c->fb_w; col++)
-                if (bits & (0x80 >> col)) dst[col] = fg;
-        }
-    }
-}
-
-static void draw_cursor(struct comp *c, int cx, int cy)
-{
-    static const char *const cur[12] = {
-        "X...........",
-        "XX..........",
-        "X.X.........",
-        "X..X........",
-        "X...X.......",
-        "X....X......",
-        "X.....X.....",
-        "X......X....",
-        "X...XXXX....",
-        "X..X........",
-        "X.X.........",
-        "XX..........",
-    };
-    for (int r = 0; r < 12; r++) {
-        int py = cy + r;
-        if (py < 0 || py >= (int)c->fb_h) continue;
-        for (int col = 0; col < 12; col++) {
-            int px = cx + col;
-            if (px < 0 || px >= (int)c->fb_w) continue;
-            if (cur[r][col] == 'X') c->fb[(size_t)py * c->fb_stride + px] = 0xffffffffU;
-            else if (cur[r][col] == '.' && col > 0 && cur[r][col - 1] == 'X')
-                c->fb[(size_t)py * c->fb_stride + px] = 0xff000000U;
-        }
-    }
-}
-
 int render_init(struct comp *c)
 {
-    c->fb_fd = open("/dev/fb0", O_RDWR);
+    c->fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (c->fb_fd < 0) { perror("open /dev/fb0"); return -1; }
     struct fb_var v = {0};
     struct fb_fix fx = {0};
@@ -106,115 +39,153 @@ int render_init(struct comp *c)
         perror("fb ioctl");
         return -1;
     }
-    c->fb_w = v.xres;
-    c->fb_h = v.yres;
-    c->fb_stride = fx.line_length ? fx.line_length / 4 : v.xres;
+    c->fb_w = (int)v.xres;
+    c->fb_h = (int)v.yres;
+    c->fb_stride = fx.line_length ? (int)fx.line_length / 4 : (int)v.xres;
     c->fb_bytes = (size_t)c->fb_stride * c->fb_h * 4;
     c->fb = mmap(NULL, c->fb_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, c->fb_fd, 0);
     if (c->fb == MAP_FAILED) { perror("mmap /dev/fb0"); c->fb = NULL; return -1; }
-    c->ptr_x = (int)c->fb_w / 2;
-    c->ptr_y = (int)c->fb_h / 2;
-    c->dirty = true;
+    c->wall = malloc(c->fb_bytes);
+    if (!c->wall) return -1;
+    gfx_init(&c->scr, c->fb, c->fb_w, c->fb_h, c->fb_stride);
+    c->ptr_x = c->fb_w / 2;
+    c->ptr_y = c->fb_h / 2;
+    render_wallpaper(c);
     return 0;
 }
 
 void render_cleanup(struct comp *c)
 {
-    if (c->fb && c->fb != MAP_FAILED) {
-        fill_rect(c, 0, 0, (int)c->fb_w, (int)c->fb_h, 0xff000000U);
+    if (c->fb) {
+        memset(c->fb, 0, c->fb_bytes);
         struct fb_var v = {0};
         ioctl(c->fb_fd, 0x4606 /* FBIOPAN_DISPLAY */, &v);
         munmap(c->fb, c->fb_bytes);
     }
+    free(c->wall);
     if (c->fb_fd >= 0) close(c->fb_fd);
 }
 
-void render_layout(struct comp *c)
+/* The wallpaper: the theme's gradient with a soft light from the upper left and the name */
+void render_wallpaper(struct comp *c)
 {
-    int tiled[MAX_WINDOWS], nt = 0;
-    for (int i = 0; i < MAX_WINDOWS; i++)
-        if (c->wins[i].used && c->wins[i].mapped && !c->wins[i].floating) tiled[nt++] = i;
-    if (nt == 0) return;
-
-    int area_x = GAP_PX, area_y = TOPBAR_H + GAP_PX;
-    int area_w = (int)c->fb_w - 2 * GAP_PX;
-    int area_h = (int)c->fb_h - TOPBAR_H - 2 * GAP_PX;
-    int cols = (nt == 1) ? 1 : 2;
-    int rows = (nt + cols - 1) / cols;
-    int cw = (area_w - (cols - 1) * GAP_PX) / cols;
-    int ch = (area_h - (rows - 1) * GAP_PX) / rows;
-
-    for (int k = 0; k < nt; k++) {
-        struct comp_window *w = &c->wins[tiled[k]];
-        int col = k % cols, row = k / cols;
-        w->x = area_x + col * (cw + GAP_PX);
-        w->y = area_y + row * (ch + GAP_PX);
-        w->w = cw;
-        w->h = ch;
-        if (w->toplevel && w->xdg_surf) {
-            struct wl_array states;
-            wl_array_init(&states);
-            uint32_t *st = wl_array_add(&states, sizeof *st);
-            if (st) *st = XDG_TOPLEVEL_STATE_TILED_LEFT;
-            xdg_toplevel_send_configure(w->toplevel, w->w - 2, w->h - TITLEBAR_H - 2, &states);
-            wl_array_release(&states);
-            w->cfg_serial = wl_display_next_serial(c->dpy);
-            xdg_surface_send_configure(w->xdg_surf, w->cfg_serial);
+    struct canvas w;
+    gfx_init(&w, c->wall, c->fb_w, c->fb_h, c->fb_stride);
+    gfx_vgrad(&w, 0, 0, c->fb_w, c->fb_h, c->th.wall_top, c->th.wall_bottom);
+    int cx = c->fb_w / 4, cy = c->fb_h / 4, rad = c->fb_w / 2;
+    for (int y = 0; y < c->fb_h; y += 1) {
+        uint32_t *row = c->wall + (size_t)y * c->fb_stride;
+        for (int x = 0; x < c->fb_w; x++) {
+            int dx = x - cx, dy = y - cy;
+            int d2 = (dx * dx + dy * dy) / (rad > 0 ? rad : 1);
+            if (d2 < rad) row[x] = gfx_mix(row[x], 0xffffffffU, 40 * (rad - d2) / rad);
         }
     }
+    const char *name = "GNU/seL4";
+    int scale = 4, tw = gfx_text_w(name) * scale;
+    gfx_text_big(&w, (c->fb_w - tw) / 2 + 3, (c->fb_h - TASKBAR_H) / 2 - 40 + 3, name, gfx_mix(c->th.wall_bottom, 0xff000000U, 60), scale);
+    gfx_text_big(&w, (c->fb_w - tw) / 2, (c->fb_h - TASKBAR_H) / 2 - 40, name, gfx_mix(c->th.wall_top, 0xffffffffU, 150), scale);
     c->dirty = true;
 }
 
-static void blit_surface(struct comp *c, struct comp_window *w)
+static void blit_client(struct comp *c, struct comp_window *w)
 {
-    if (!w->surf || !w->surf->buf_res) return;
-    struct wl_shm_buffer *shm = wl_shm_buffer_get(w->surf->buf_res);
-    if (!shm) return;
+    int x, y, cw, ch;
+    wm_client_rect(w, &x, &y, &cw, &ch);
+    struct canvas cv = c->scr;
+    gfx_clip(&cv, x, y, cw, ch);
+    struct wl_shm_buffer *shm = w->surf && w->surf->buf_res ? wl_shm_buffer_get(w->surf->buf_res) : NULL;
+    if (!shm) { gfx_fill(&cv, x, y, cw, ch, c->th.win_bg); return; }
     wl_shm_buffer_begin_access(shm);
-    int bw = wl_shm_buffer_get_width(shm);
-    int bh = wl_shm_buffer_get_height(shm);
+    int bw = wl_shm_buffer_get_width(shm), bh = wl_shm_buffer_get_height(shm);
     int bstride = wl_shm_buffer_get_stride(shm) / 4;
     const uint32_t *src = wl_shm_buffer_get_data(shm);
-    int cx = w->x + 1, cy = w->y + TITLEBAR_H;
-    int cw = w->w - 2, ch = w->h - TITLEBAR_H - 1;
-    int dw = bw < cw ? bw : cw;
-    int dh = bh < ch ? bh : ch;
-    for (int r = 0; r < dh; r++) {
-        if (cy + r < 0 || cy + r >= (int)c->fb_h) continue;
-        uint32_t *dst = c->fb + (size_t)(cy + r) * c->fb_stride + cx;
-        const uint32_t *srow = src + (size_t)r * bstride;
-        for (int col = 0; col < dw; col++)
-            if (cx + col >= 0 && cx + col < (int)c->fb_w) dst[col] = srow[col];
-    }
+    /* a buffer smaller than the window (while resizing): the rest in the window colour */
+    if (bw < cw) gfx_fill(&cv, x + bw, y, cw - bw, ch, c->th.win_bg);
+    if (bh < ch) gfx_fill(&cv, x, y + bh, cw, ch - bh, c->th.win_bg);
+    int x0 = cv.cx0 > x ? cv.cx0 : x, x1 = cv.cx1 < x + bw ? cv.cx1 : x + bw;
+    int y0 = cv.cy0 > y ? cv.cy0 : y, y1 = cv.cy1 < y + bh ? cv.cy1 : y + bh;
+    for (int r = y0; r < y1; r++)
+        if (x1 > x0)
+            memcpy(c->fb + (size_t)r * c->fb_stride + x0, src + (size_t)(r - y) * bstride + (x0 - x),
+                   (size_t)(x1 - x0) * 4);
     wl_shm_buffer_end_access(shm);
+}
+
+/* the three Windows-style buttons: minimize, maximize (or restore), close */
+static void title_buttons(struct comp *c, int i, struct comp_window *w, uint32_t fg)
+{
+    struct canvas *s = &c->scr;
+    int bx = w->x + w->w - 138, by = w->y + 1, bh = TITLE_H - 1;
+    for (int k = 0; k < 3; k++) {
+        int hit = k == 0 ? HIT_MIN : k == 1 ? HIT_MAX : HIT_CLOSE;
+        int x = bx + k * 46;
+        if (c->hover_win == i && c->hover_hit == hit)
+            gfx_fill(s, x, by, 46, bh, k == 2 ? c->th.danger : gfx_mix(c->th.title_active, c->th.dark ? 0xffffffffU : 0xff000000U, 40));
+        uint32_t col = c->hover_win == i && c->hover_hit == hit && k == 2 ? 0xffffffffU : fg;
+        int mx = x + 18, my = by + bh / 2 - 5;
+        if (k == 0) gfx_fill(s, mx, my + 5, 10, 1, col);
+        else if (k == 1 && !w->maximized) gfx_frame(s, mx, my, 10, 10, col);
+        else if (k == 1) {
+            gfx_frame(s, mx, my + 2, 8, 8, col);
+            gfx_fill(s, mx + 2, my, 8, 1, col);
+            gfx_fill(s, mx + 9, my, 1, 8, col);
+        } else
+            for (int d = 0; d < 10; d++) {
+                gfx_fill(s, mx + d, my + d, 1, 1, col);
+                gfx_fill(s, mx + 9 - d, my + d, 1, 1, col);
+            }
+    }
+}
+
+static void draw_window(struct comp *c, int i)
+{
+    struct comp_window *w = &c->wins[i];
+    struct canvas *s = &c->scr;
+    bool active = i == c->focus;
+    if (!wm_tiled(c, w) && !w->maximized) {                 /* a little shadow */
+        gfx_shade(s, w->x + 4, w->y + w->h, w->w, 4, 70);
+        gfx_shade(s, w->x + w->w, w->y + 4, 4, w->h - 4, 70);
+    }
+    uint32_t border = active ? c->th.accent_col : c->th.win_border;
+    gfx_frame(s, w->x, w->y, w->w, w->h, border);
+    uint32_t tbg = active ? c->th.title_active : c->th.title_inactive;
+    uint32_t tfg = active ? c->th.title_text : c->th.title_text_inactive;
+    gfx_fill(s, w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, tbg);
+    gfx_icon(s, w->x + 8, w->y + 7, wm_icon(w), tfg, c->th.accent_col);
+    gfx_text_fit(s, w->x + 32, w->y + 7, w->w - 32 - 146, w->title[0] ? w->title : "Ventana", tfg);
+    title_buttons(c, i, w, tfg);
+    blit_client(c, w);
+}
+
+static void draw_cursor(struct comp *c)
+{
+    static const char *const cur[19] = {
+        "X", "XX", "X.X", "X..X", "X...X", "X....X", "X.....X", "X......X", "X.......X",
+        "X........X", "X.........X", "X......XXXXX", "X...X..X", "X..XX..X", "X.X  X..X",
+        "XX   X..X", "X     X..X", "      X..X", "       XX",
+    };
+    for (int r = 0; r < 19; r++)
+        for (int k = 0; cur[r][k]; k++) {
+            int x = c->ptr_x + k, y = c->ptr_y + r;
+            if (x >= c->fb_w || y >= c->fb_h || cur[r][k] == ' ') continue;
+            c->fb[(size_t)y * c->fb_stride + x] = cur[r][k] == 'X' ? 0xff000000U : 0xffffffffU;
+        }
 }
 
 void render_frame(struct comp *c)
 {
     if (!c->dirty || !c->fb) return;
-    fill_rect(c, 0, TOPBAR_H, (int)c->fb_w, (int)c->fb_h - TOPBAR_H, 0xff1e2430U);
-    fill_rect(c, 0, 0, (int)c->fb_w, TOPBAR_H, 0xff141820U);
-
-    int nwin = 0;
-    for (int i = 0; i < MAX_WINDOWS; i++) if (c->wins[i].used && c->wins[i].mapped) nwin++;
-    char bar[96];
-    snprintf(bar, sizeof bar, "GNU/seL4 Wayland  |  win: %d  |  Alt+Enter: term  Alt+W: close  Alt+F: float  Alt+Q: quit", nwin);
-    draw_text(c, 8, 3, bar, 0xffd8dee9U);
-
-    /* Tiled first, then floating */
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < MAX_WINDOWS; i++) {
-            struct comp_window *w = &c->wins[i];
-            if (!w->used || !w->mapped || (w->floating ? 1 : 0) != pass) continue;
-            uint32_t border = (i == c->focus_idx) ? 0xff5294e2U : 0xff3b4252U;
-            fill_rect(c, w->x, w->y, w->w, w->h, border);
-            fill_rect(c, w->x + 1, w->y + TITLEBAR_H, w->w - 2, w->h - TITLEBAR_H - 1, 0xff2e3440U);
-            draw_text(c, w->x + 6, w->y + 2, w->title[0] ? w->title : "wayland", 0xffeceff4U);
-            draw_text(c, w->x + w->w - 16, w->y + 2, "x", 0xffbf616aU);
-            blit_surface(c, w);
+    memcpy(c->fb, c->wall, c->fb_bytes);
+    /* tiled windows first, the free ones over them */
+    for (int pass = 0; pass < 2; pass++)
+        for (int j = 0; j < c->nz; j++) {
+            struct comp_window *w = &c->wins[c->z[j]];
+            if (!w->used || !w->mapped || w->minimized || wm_tiled(c, w) != (pass == 0)) continue;
+            draw_window(c, c->z[j]);
         }
-    }
-    draw_cursor(c, c->ptr_x, c->ptr_y);
+    shell_draw(c);
+    draw_cursor(c);
     struct fb_var v = {0};
     ioctl(c->fb_fd, 0x4606 /* FBIOPAN_DISPLAY */, &v);
     c->dirty = false;
