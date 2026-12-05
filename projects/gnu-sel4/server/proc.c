@@ -403,10 +403,14 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
     p->sig_pending &= p->sig_ignored ? ~p->sig_ignored : ~0ULL;
     set_name(p, abs);
 
+#ifdef __wasm__
+    return mem_wasm_exec(slot, ino, size, args, args_len, argc, envc);
+#else
     seL4_UserContext ctx;
     memset(&ctx, 0, sizeof ctx);
     arch_ctx_start(&ctx, eh.e_entry, sp, 0);
     return start_thread(slot, &ctx);
+#endif
 }
 
 static long sys_execve(void)
@@ -592,6 +596,11 @@ static void free_proc(struct proc *p) { p->state = P_FREE; }
 
 static long sys_clone_thread(uint64_t flags, uintptr_t sp, uintptr_t ptid, uintptr_t ctid, uintptr_t tls, uintptr_t entry)
 {
+#ifdef __wasm__
+    (void)flags; (void)sp; (void)ptid; (void)ctid; (void)tls; (void)entry;
+    return -ENOSYS;                      /* the browser port: no threads yet */
+}
+#else
     if (!sp || !entry) return -EINVAL;
     struct proc *ldr = cur->leader ? cur->leader : cur;
     struct proc *t = proc_alloc();
@@ -634,6 +643,7 @@ static long sys_clone_thread(uint64_t flags, uintptr_t sp, uintptr_t ptid, uintp
     }
     return t->pid;
 }
+#endif
 
 static void proc_exit_thread(struct proc *p)
 {

@@ -83,6 +83,9 @@ static __attribute__((noinline)) uintptr_t rt_buf(void)
 static uintptr_t brk_cur = PROC_HEAP_BASE, mmap_cur = PROC_MMAP_BASE;
 static long my_pid;
 static __thread long __rt_tid;
+#ifdef __wasm__
+static inline uintptr_t rt_buf(void) { return PROC_BUF_BASE; }   /* one thread: the one buffer */
+#endif
 #undef PROC_BUF_BASE
 #define PROC_BUF_BASE rt_buf()
 
@@ -1096,6 +1099,7 @@ _Noreturn static void sys_exit(long code)
     for (;;) seL4_Wait(INPUT_CAP, NULL);         /* the server has already stopped this slot */
 }
 
+#ifndef __wasm__
 __attribute__((used)) static _Noreturn void __thread_start(uintptr_t buf_base, uintptr_t ipcbuf, int (*func)(void *), void *arg)
 {
     __rt_ipcbuf_tls = (seL4_IPCBuffer *)ipcbuf;
@@ -1103,6 +1107,7 @@ __attribute__((used)) static _Noreturn void __thread_start(uintptr_t buf_base, u
     int r = func(arg);
     sys_exit_thread(r);
 }
+#endif
 
 #ifdef __x86_64__
 __attribute__((naked)) static void __thread_entry(void)

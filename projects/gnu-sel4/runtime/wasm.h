@@ -20,6 +20,13 @@ static seL4_Word wasm_mrs[8];
 #define mr_set(i, v) (wasm_mrs[i] = (seL4_Word)(v))
 #define mr_get(i)    (wasm_mrs[i])
 #define seL4_Call(cap, info) wk_ipc(wasm_mrs)
+static inline void seL4_CallWithMRs(int cap, int info, seL4_Word *m0, seL4_Word *m1, seL4_Word *m2, seL4_Word *m3)
+{
+    (void)cap; (void)info;
+    wasm_mrs[0] = *m0; wasm_mrs[1] = *m1; wasm_mrs[2] = *m2; wasm_mrs[3] = *m3;
+    wk_ipc(wasm_mrs);
+    *m0 = wasm_mrs[0]; *m1 = wasm_mrs[1]; *m2 = wasm_mrs[2]; *m3 = wasm_mrs[3];
+}
 #define seL4_Wait(cap, badge) ((void)(badge), wk_wait())
 #define seL4_Yield() ((void)0)
 
