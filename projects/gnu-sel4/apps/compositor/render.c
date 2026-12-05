@@ -204,13 +204,27 @@ void render_frame(struct comp *c)
     shell_draw(c);
     draw_cursor(c);
 #ifdef WEBDESK
-    {   /* the page's screen is the file: the whole frame, in pieces the server's buffer holds */
-        const char *p = (const char *)c->fb;
-        size_t off = 0;
-        for (size_t left = c->fb_bytes; left > 0;) {
-            ssize_t n = pwrite(c->fb_fd, p, left > 0x80000 ? 0x80000 : left, (off_t)off);
-            if (n <= 0) break;
-            p += n; left -= (size_t)n; off += (size_t)n;
+    {   /* the page's screen is the file: the rows that changed since the last frame (what is
+         * written costs: it goes through the server in pieces of its buffer's size) */
+        static uint32_t *prev;
+        size_t row = (size_t)c->fb_stride * 4;
+        if (!prev) prev = calloc(1, c->fb_bytes);
+        int y0 = -1, y1 = -1;
+        for (int y = 0; prev && y < c->fb_h; y++)
+            if (memcmp(c->fb + (size_t)y * c->fb_stride, prev + (size_t)y * c->fb_stride, row)) {
+                if (y0 < 0) y0 = y;
+                y1 = y;
+            }
+        if (y0 >= 0) {
+            size_t off = (size_t)y0 * row, end = (size_t)(y1 + 1) * row;
+            memcpy((char *)prev + off, (char *)c->fb + off, end - off);
+            for (size_t left = end - off; left > 0;) {
+                ssize_t n = pwrite(c->fb_fd, (char *)c->fb + off, left > 0x80000 ? 0x80000 : left, (off_t)off);
+                if (n <= 0) break;
+                off += (size_t)n; left -= (size_t)n;
+            }
+            struct fb_var v = {0};
+            ioctl(c->fb_fd, 0x4606 /* FBIOPAN_DISPLAY */, &v);
         }
     }
 #else

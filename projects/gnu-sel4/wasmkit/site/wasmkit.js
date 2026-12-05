@@ -5,6 +5,7 @@
 // console PD, and the processes posix_server starts (proc.js), a worker each.
 // ?system=<name> picks <name>.json (default: system.json); ?debug tells when processes start and end.
 // SPDX-License-Identifier: BSD-2-Clause
+import { track, input, frame as seen } from './telemetry.js';
 const CTL = 0x10000, PD_SIZE = 1024, PD0 = CTL + 1024, CH_OFF = 560, NAME_OFF = 688;
 const CONSOLE_IN = 0x04220000, CONSOLE_IN_SIZE = 0x1000, CONSOLE_KEYS = 2;
 
@@ -28,6 +29,7 @@ if (!crossOriginIsolated) log('not cross-origin isolated: no shared memory (serv
 
 const params = new URLSearchParams(location.search);
 const name = params.get('system') || 'system', debug = params.has('debug');   // ?debug: processes' lives
+track('boot-begin');
 const sys = await (await fetch(`${name}.json`)).json();
 for (const r of sys.regions)
     if (r.file) { r.data = new Uint8Array(await (await fetch(r.file)).arrayBuffer()); r.size = r.data.length; }
@@ -98,18 +100,21 @@ if (region.fbcon_ipc && region.fb && !params.has('text')) {
     document.body.append(canvas);
     const g = canvas.getContext('2d', { alpha: false });
     const img = new ImageData(W, H), px = new Uint8Array(img.data.buffer), fb = new Uint8Array(memory.buffer, FB, W * H * 4);
-    let shown = false;
+    let shown = false, drawn = -1;
+    const src = new Uint32Array(memory.buffer, FB, W * H), dst = new Uint32Array(img.data.buffer);
     const frame = () => {
         const on = Atomics.load(ipc, 5) === 1;
         if (on !== shown) {
-            shown = on; canvas.hidden = !on; document.getElementById('terminal').hidden = on;
+            shown = on; drawn = -1; canvas.hidden = !on; document.getElementById('terminal').hidden = on;
             if (on) canvas.focus(); else term?.focus();
         }
-        if (on) {
-            px.set(fb);
-            for (let i = 0; i < px.length; i += 4) { const b = px[i]; px[i] = px[i + 2]; px[i + 2] = b; px[i + 3] = 255; }
+        const seq = Atomics.load(ipc, 7);
+        if (on && seq !== drawn) {                           // a new frame: BGRA to RGBA, whole
+            drawn = seq;
+            for (let i = 0; i < src.length; i++) { const v = src[i]; dst[i] = (v & 0xff00ff00) | (v & 0xff) << 16 | (v >>> 16) & 0xff | 0xff000000; }
             g.putImageData(img, 0, 0);
         }
+        seen(Atomics.load(ipc, 7));
         requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -117,41 +122,44 @@ if (region.fbcon_ipc && region.fb && !params.has('text')) {
     const send = () => notify('posix_server', 25);           // FBCON_CH
     const down = (e, v) => {
         const k = KEYS[e.code]; if (!k) return;
-        e.preventDefault(); push(0, 1, k, v); push(0, 0, 0, 0); send();
+        e.preventDefault(); if (v) input('key'); push(0, 1, k, v); push(0, 0, 0, 0); send();
     };
     canvas.addEventListener('keydown', e => down(e, e.repeat ? 2 : 1));
     canvas.addEventListener('keyup', e => down(e, 0));
     const pos = e => { const r = canvas.getBoundingClientRect();
         push(1, 3, 0, Math.round((e.clientX - r.left) / r.width * 32767));
         push(1, 3, 1, Math.round((e.clientY - r.top) / r.height * 32767)); };
-    canvas.addEventListener('mousemove', e => { pos(e); push(1, 0, 0, 0); send(); });
+    canvas.addEventListener('mousemove', e => { input('move'); pos(e); push(1, 0, 0, 0); send(); });
     const BTN = [0x110, 0x112, 0x111];
-    canvas.addEventListener('mousedown', e => { canvas.focus(); pos(e); push(1, 1, BTN[e.button] ?? 0x110, 1); push(1, 0, 0, 0); send(); });
+    canvas.addEventListener('mousedown', e => { input('click'); canvas.focus(); pos(e); push(1, 1, BTN[e.button] ?? 0x110, 1); push(1, 0, 0, 0); send(); });
     canvas.addEventListener('mouseup', e => { pos(e); push(1, 1, BTN[e.button] ?? 0x110, 0); push(1, 0, 0, 0); send(); });
-    canvas.addEventListener('wheel', e => { e.preventDefault(); push(1, 2, 8, e.deltaY < 0 ? 1 : -1); push(1, 0, 0, 0); send(); }, { passive: false });
+    canvas.addEventListener('wheel', e => { input('wheel'); e.preventDefault(); push(1, 2, 8, e.deltaY < 0 ? 1 : -1); push(1, 0, 0, 0); send(); }, { passive: false });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 }
 const procs = [];
 window.wasmkit = { memory };                         // for inspection from the console
+track('boot', { pds: sys.pds.length, mib: end >> 20, ms: Math.round(performance.now() - t0) });
 say(`wasmkit: ${sys.pds.length} protection domains, ${(end >> 20)} MiB of shared memory, loaded in ${Math.round(performance.now() - t0)} ms\n`);
 sys.pds.forEach((p, i) => {
     const w = new Worker('worker.js');
     w.onmessage = ({ data: m }) => {
-        if (m.type === 'log') say(m.text);
+        if (m.type === 'log') { say(m.text); for (const l of m.text.split('\n')) if (l.startsWith('{') && /"l":"(warn|err)/.test(l)) track('server', { line: l.slice(0, 300) }); }
         else if (m.type === 'term') term.write(m.bytes);
         else if (m.type === 'spawn') {
             if (debug) say(`wasmkit: slot ${m.slot}: a ${m.bytes.length}-byte module, ${m.argc} arguments\n`);
+            track('spawn', { slot: m.slot, bytes: m.bytes.length, argc: m.argc });
             procs[m.slot]?.terminate();
             const pw = procs[m.slot] = new Worker('proc.js');
-            pw.onerror = e => say(`wasmkit: process in slot ${m.slot}: ${e.message}\n`);
+            pw.onerror = e => { track('proc-error', { slot: m.slot, msg: e.message }); say(`wasmkit: process in slot ${m.slot}: ${e.message}\n`); };
             pw.onmessage = ({ data: c }) => say(`wasmkit: process in slot ${m.slot}: ${c.text}\n`);
             pw.postMessage({ ...m, sys: memory, server: i, procBufs: region.proc_bufs.addr, debug });
         } else if (m.type === 'end') {
+            track('end', { slot: m.slot });
             if (debug) say(`wasmkit: slot ${m.slot}: ended\n`);
             procs[m.slot]?.terminate(); procs[m.slot] = undefined;
         }
     };
-    w.onerror = e => say(`wasmkit: ${p.name}: ${e.message}\n`);
+    w.onerror = e => { track('pd-error', { pd: p.name, msg: e.message }); say(`wasmkit: ${p.name}: ${e.message}\n`); };
     const setvars = sys.setvars.filter(v => v.pd === p.name)
         .map(v => ({ symbol: v.symbol, value: region[v.region].addr + (v.end ? region[v.region].size : 0) }));
     w.postMessage({ memory, wasm: p.wasm, id: i, setvars });

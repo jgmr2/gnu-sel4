@@ -20,3 +20,4 @@
 projects/gnu-sel4/disk.img.*
 __pycache__/
 /.env
+projects/gnu-sel4/wasmkit/logs/

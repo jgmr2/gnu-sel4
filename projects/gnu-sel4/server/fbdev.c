@@ -158,6 +158,7 @@ long fbdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t a
     }
     if (req == 0x4606 /* FBIOPAN_DISPLAY */ || req == 0x40044620 /* FBIO_WAITFORVSYNC */) {
         fbdev_flush(f);
+        if (ip) { ip->fb_owner = 1; ip->vt_seq++; }     /* a frame is complete: the page counts and draws it */
         return 0;
     }
     return -ENOTTY;

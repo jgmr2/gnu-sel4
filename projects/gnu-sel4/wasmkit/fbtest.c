@@ -27,6 +27,8 @@ static void present(int fb)
         if (n <= 0) break;
         p += n; left -= n; off += n;
     }
+    unsigned char var[160];
+    ioctl(fb, 0x4606, var);                                   /* the frame is complete */
 }
 
 int main(void)

@@ -5,13 +5,34 @@
 # SERVE_HOST: the address to listen on (127.0.0.1). SERVE_CERT and SERVE_KEY: HTTPS, which other
 # devices need (SharedArrayBuffer only in a secure context: https, or localhost).
 # SPDX-License-Identifier: BSD-2-Clause
-import http.server, sys, functools, os
+import http.server, sys, functools, os, re, time
+# The usage log: the page posts its events to /_log?sid=<session> (telemetry.js) and each session
+# is a file of JSON lines in WK_LOGS (wasmkit/logs): what was tested, how it ran, what failed.
+# It stays on this machine; nothing the user typed is in it, only counts and timings.
+LOGS = os.environ.get("WK_LOGS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs"))
 class H(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "credentialless")
         self.send_header("Cache-Control", "no-store")         # a rebuilt page is the page, workers too
         super().end_headers()
+    def do_POST(self):
+        m = re.fullmatch(r"/_log\?sid=([0-9a-z-]{6,40})", self.path)
+        n = int(self.headers.get("Content-Length") or 0)
+        if not m or n > 262144:
+            self.send_error(400)
+            return
+        body = self.rfile.read(n)
+        os.makedirs(LOGS, exist_ok=True)
+        with open(os.path.join(LOGS, m.group(1) + ".jsonl"), "ab") as f:
+            for line in body.decode("utf-8", "replace").splitlines():
+                if line.strip():
+                    f.write(line.encode() + b"\n")
+        self.send_response(204)
+        self.end_headers()
+    def log_message(self, *a):
+        if "_log" not in (a[1] if len(a) > 1 else ""):
+            super().log_message(*a)
     def send_head(self):
         path = self.translate_path(self.path)
         if not os.path.isfile(path + ".gz"):

@@ -112,6 +112,6 @@ done
     done
 } | debugfs -w -f - "$OUT/part1.img" >/dev/null 2>&1
 cp "$TP/xterm-5.5.0/lib/xterm.js" "$TP/xterm-5.5.0/css/xterm.css" "$OUT/"   # no third party's CDN
-cp "$HERE/site/index.html" "$HERE/site/wasmkit.js" "$HERE/site/worker.js" "$HERE/site/proc.js" \
+cp "$HERE/site/index.html" "$HERE/site/wasmkit.js" "$HERE/site/worker.js" "$HERE/site/proc.js" "$HERE/site/telemetry.js" \
     "$HERE/system.json" "$HERE/bench.json" "$OUT/"
 ls -la "$OUT"

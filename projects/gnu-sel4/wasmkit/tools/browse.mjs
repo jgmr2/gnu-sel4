@@ -83,6 +83,14 @@ while (args.length) {
             await evalJs(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('${t}', { code: '${code}', bubbles: true, cancelable: true }))`);
             await new Promise(r => setTimeout(r, 80));
         }
+    } else if (a === '--drag') {                           // --drag X1 Y1 X2 Y2: press, move in 30 steps, release
+        const [x1, y1, x2, y2] = args.splice(0, 4).map(Number);
+        const r = JSON.parse(await evalJs(`JSON.stringify(document.querySelector('canvas').getBoundingClientRect())`));
+        const ev = (t, x, y) => evalJs(`document.querySelector('canvas').dispatchEvent(new MouseEvent('${t}', { clientX: ${r.left + x * r.width / 1280}, clientY: ${r.top + y * r.height / 800}, button: 0, bubbles: true }))`);
+        await ev('mousemove', x1, y1); await new Promise(q => setTimeout(q, 150));
+        await ev('mousedown', x1, y1);
+        for (let i = 1; i <= 30; i++) { await ev('mousemove', x1 + (x2 - x1) * i / 30, y1 + (y2 - y1) * i / 30); await new Promise(q => setTimeout(q, 33)); }
+        await ev('mouseup', x2, y2);
     } else if (a === '--click' || a === '--move') {       // canvas pixels (1280x800): --click X Y
         const r = JSON.parse(await evalJs(`JSON.stringify(document.querySelector('canvas').getBoundingClientRect())`));
         const x = r.left + +args.shift() * r.width / 1280, y = r.top + +args.shift() * r.height / 800;
