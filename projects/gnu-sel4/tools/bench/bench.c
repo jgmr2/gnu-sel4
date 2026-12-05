@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: BSD-2-Clause
+ *
+ * bench.c: one micro-benchmark, the same source on GNU/seL4 and on Linux (tools/bench/bench.py
+ * runs both under the same QEMU: KVM, 1 CPU). Every test runs REPS times; bench.py reports the
+ * median and the range. Output, one line per repetition:
+ *   BENCH <test> <rep> <ms>
+ *
+ *   bench <ramdir> <diskdir> [reps] [true]   e.g. bench /ram /tmp 7 /ram/true
+ *   (true: the program spawn_20 runs; give both systems the same tiny static one, tools/bench/true.c)
+ *
+ * What each test measures, so the numbers are read for what they are:
+ *   getuid_100k       100k getuid(). On GNU/seL4 it is answered from the read-only vDSO page
+ *                     (no IPC); on Linux it is a real system call (Linux has no vDSO for it).
+ *   fstat_100k        100k fstat() on an open file: a real round trip on both systems.
+ *   batch_100k        GNU/seL4 only: 100k getuid in batches of 128 (POSIX_SYS_BATCH).
+ *   pthread_200       200 x pthread_create + pthread_join, one after another.
+ *   spawn_20          20 x posix_spawn(<true>) + waitpid, from a parent with 16 MiB dirty.
+ *   disk_write_16m    16 MiB in 64 KiB writes + fsync, on <diskdir>.
+ *   disk_read_16m     the same file read back right away: served from the cache on both.
+ *   mmap_shared_12m   4 x (open, ftruncate 3 MiB, mmap MAP_SHARED, memset all of it, munmap,
+ *                     close) on <ramdir> (tmpfs): every byte written, the setup inside the timing.
+ *   tcp_sendfile_4m   sendfile() of a 4 MiB tmpfs file over TCP loopback to a forked reader,
+ *                     until the reader has it all.
+ */
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/sendfile.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#if defined(__has_include)
+#if __has_include(<sel4posix/batch.h>)
+#include <sel4posix/batch.h>
+#define HAVE_BATCH 1
+#endif
+#endif
+#if !defined(HAVE_BATCH) && defined(SEL4_BATCH)  /* the guest's cc has no sel4posix headers */
+#define POSIX_SYS_BATCH 1004
+#define POSIX_BATCH_MAX 128
+struct posix_batch_ent { int64_t nr, a1, a2, a3, a4, a5, a6, ret; };
+static inline long sel4_batch_flush(struct posix_batch_ent *e, int n)
+{
+    return syscall(POSIX_SYS_BATCH, (long)e, (long)n, 0, 0, 0, 0);
+}
+#define HAVE_BATCH 1
+#endif
+
+extern char **environ;
+static const char *ramdir = "/ram", *diskdir = "/tmp", *truebin = "/bin/true";
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+static void path(char *out, size_t n, const char *dir, const char *name)
+{
+    snprintf(out, n, "%s/%s", dir, name);
+}
+
+static double t_getuid(void)
+{
+    volatile long sink = 0;
+    double t0 = now_ms();
+    for (int i = 0; i < 100000; i++) sink += getuid();
+    return now_ms() - t0;
+}
+
+static double t_fstat(void)
+{
+    char p[256];
+    path(p, sizeof p, ramdir, "bench_fstat");
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    struct stat st;
+    volatile long sink = 0;
+    double t0 = now_ms();
+    for (int i = 0; i < 100000; i++) { fstat(fd, &st); sink += st.st_size; }
+    double t = now_ms() - t0;
+    close(fd);
+    unlink(p);
+    return t;
+}
+
+#ifdef HAVE_BATCH
+static double t_batch(void)
+{
+    static struct posix_batch_ent e[POSIX_BATCH_MAX];
+    double t0 = now_ms();
+    for (int left = 100000; left > 0;) {
+        int n = left > POSIX_BATCH_MAX ? POSIX_BATCH_MAX : left;
+        for (int i = 0; i < n; i++) { memset(&e[i], 0, sizeof e[i]); e[i].nr = SYS_getuid; }
+        long d = sel4_batch_flush(e, n);
+        if (d <= 0) return -1;
+        left -= (int)d;
+    }
+    return now_ms() - t0;
+}
+#endif
+
+static void *noop(void *a) { return a; }
+
+static double t_pthread(void)
+{
+    double t0 = now_ms();
+    for (int i = 0; i < 200; i++) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, noop, NULL) != 0) return -1;
+        pthread_join(th, NULL);
+    }
+    return now_ms() - t0;
+}
+
+static double t_spawn(void)
+{
+    size_t sz = 16 << 20;
+    volatile char *big = malloc(sz);
+    for (size_t i = 0; i < sz; i += 4096) big[i] = 1;
+    char *av[] = { (char *)truebin, NULL };
+    double t0 = now_ms();
+    for (int i = 0; i < 20; i++) {
+        pid_t pid;
+        int st = 0;
+        if (posix_spawn(&pid, truebin, NULL, NULL, av, environ) != 0) { free((void *)big); return -1; }
+        waitpid(pid, &st, 0);
+    }
+    double t = now_ms() - t0;
+    free((void *)big);
+    return t;
+}
+
+static double t_disk(double *read_ms)
+{
+    char p[256];
+    path(p, sizeof p, diskdir, "bench_disk.bin");
+    char *buf = malloc(65536);
+    memset(buf, 'A', 65536);
+    double t0 = now_ms();
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    for (int i = 0; i < 256; i++) if (write(fd, buf, 65536) != 65536) { *read_ms = -1; return -1; }
+    fsync(fd);
+    double w = now_ms() - t0;
+    lseek(fd, 0, SEEK_SET);
+    ssize_t r, tot = 0;
+    t0 = now_ms();
+    while ((r = read(fd, buf, 65536)) > 0) tot += r;
+    *read_ms = tot == (16 << 20) ? now_ms() - t0 : -1;
+    close(fd);
+    unlink(p);
+    free(buf);
+    return w;
+}
+
+static double t_mmap(void)
+{
+    char p[256];
+    path(p, sizeof p, ramdir, "bench_mmap.bin");
+    size_t sz = 3 << 20;
+    double t0 = now_ms();
+    for (int k = 0; k < 4; k++) {
+        int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        if (fd < 0 || ftruncate(fd, sz) != 0) return -1;
+        void *m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m == MAP_FAILED) return -1;
+        memset(m, k + 1, sz);
+        munmap(m, sz);
+        close(fd);
+    }
+    double t = now_ms() - t0;
+    /* check that the bytes reached the file */
+    int fd = open(p, O_RDONLY);
+    unsigned char c = 0;
+    if (pread(fd, &c, 1, sz - 1) != 1 || c != 4) t = -1;
+    close(fd);
+    unlink(p);
+    return t;
+}
+
+static double t_tcp(int port)
+{
+    char p[256];
+    path(p, sizeof p, ramdir, "bench_sf.bin");
+    size_t sz = 4 << 20;
+    char *buf = malloc(65536);
+    memset(buf, 'B', 65536);
+    int sfd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    for (int i = 0; i < 64; i++) write(sfd, buf, 65536);
+    int srv = socket(AF_INET, SOCK_STREAM, 0), yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    if (bind(srv, (struct sockaddr *)&a, sizeof a) || listen(srv, 1)) return -1;
+    int cli = socket(AF_INET, SOCK_STREAM, 0);
+    if (connect(cli, (struct sockaddr *)&a, sizeof a)) return -1;
+    int acc = accept(srv, NULL, NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(cli);
+        close(srv);
+        size_t got = 0;
+        ssize_t n;
+        while (got < sz && (n = read(acc, buf, 65536)) > 0) got += n;
+        _exit(got == sz ? 0 : 1);
+    }
+    close(acc);
+    close(srv);
+    off_t off = 0;
+    double t0 = now_ms();
+    while (off < (off_t)sz) if (sendfile(cli, sfd, &off, sz - off) <= 0) break;
+    int st = 0;
+    waitpid(pid, &st, 0);
+    double t = now_ms() - t0;
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) t = -1;
+    close(cli);
+    close(sfd);
+    unlink(p);
+    free(buf);
+    return t;
+}
+
+static void out(const char *name, int rep, double ms)
+{
+    printf("BENCH %s %d %.3f\n", name, rep, ms);
+    fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1) ramdir = argv[1];
+    if (argc > 2) diskdir = argv[2];
+    int reps = argc > 3 ? atoi(argv[3]) : 5;
+    if (argc > 4) truebin = argv[4];
+    for (int r = 0; r < reps; r++) {
+        double rd;
+        out("getuid_100k", r, t_getuid());
+        out("fstat_100k", r, t_fstat());
+#ifdef HAVE_BATCH
+        out("batch_100k", r, t_batch());
+#endif
+        out("pthread_200", r, t_pthread());
+        out("spawn_20", r, t_spawn());
+        out("disk_write_16m", r, t_disk(&rd));
+        out("disk_read_16m", r, rd);
+        out("mmap_shared_12m", r, t_mmap());
+        out("tcp_sendfile_4m", r, t_tcp(19100 + r));
+    }
+    printf("BENCH-END\n");
+    return 0;
+}
