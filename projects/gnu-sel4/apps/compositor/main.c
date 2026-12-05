@@ -95,7 +95,7 @@ void comp_set_tiling(struct comp *c, int on)
 /* ---------------- keyboard ---------------- */
 
 #ifdef WEBDESK
-void embed_text(const char *s);
+void embed_text(const char *s, size_t n);
 #endif
 static void on_text(const char *s, size_t n)
 {
@@ -104,7 +104,7 @@ static void on_text(const char *s, size_t n)
     memcpy(t, s, n);
     t[n] = 0;
 #ifdef WEBDESK
-    if (!G->menu_open) { embed_text(t); return; }      /* in one process: the focused program */
+    if (!G->menu_open) { embed_text(s, n); return; }      /* in one process: the focused program */
 #endif
     shell_text(G, t);
 }

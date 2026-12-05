@@ -6,7 +6,6 @@
  */
 #include <poll.h>
 
-void embed_text(const char *s);
 
 int main(int argc, char **argv)
 {

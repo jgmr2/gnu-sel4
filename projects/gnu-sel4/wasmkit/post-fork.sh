@@ -20,7 +20,7 @@ OPT="node $W/tools/node_modules/binaryen/bin/wasm-opt"
 # dash again, linked with the new runtime
 docker run --rm -u "$(id -u):$(id -g)" -v "$ROOT":/work -w /work/projects/gnu-sel4/build-wasm/dash \
     -e HOME=/tmp "$IMAGE" sh -c 'rm -f src/dash && make >make.log 2>&1 || { tail -20 make.log; exit 1; }'
-for prog in dash:dash/src/dash:/bin/dash; do
+for prog in dash:dash/src/dash:/bin/dash webdesk:kit/webdesk.wasm:/bin/webdesk; do
     name=${prog%%:*}; rest=${prog#*:}; src=$W/${rest%%:*}; dst=${rest#*:}
     llvm_strip=$(command -v llvm-strip || command -v llvm-objcopy || true)
     $OPT "$src" --enable-threads --enable-bulk-memory --enable-exception-handling --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --strip-debug --asyncify --pass-arg=asyncify-imports@env.wk_fork -O1 \

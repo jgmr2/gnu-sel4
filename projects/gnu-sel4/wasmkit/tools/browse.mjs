@@ -77,6 +77,19 @@ while (args.length) {
         writeFileSync(args.shift(), Buffer.from(data, 'base64'));
     } else if (a === '--text') {
         console.log(await evalJs(`(document.querySelector('.xterm-rows') ? [...document.querySelectorAll('.xterm-rows > div')].map(r => r.textContent.replace(/\\s+$/, '')).join('\\n').replace(/\\n+$/, '') : document.body.innerText)`));
+    } else if (a === '--say') {                            // --say "ls -l\n": typed on the screen (letters, digits, space, - . / | ; \n)
+        const txt = JSON.parse('"' + args.shift().replace(/"/g, '\\"') + '"');
+        const sym = { ' ': 'Space', '\n': 'Enter', '-': 'Minus', '.': 'Period', '/': 'Slash', ';': 'Semicolon', '=': 'Equal' };
+        for (const ch of txt) {
+            const shift = ch === '|' || /[A-Z]/.test(ch);
+            const code = ch === '|' ? 'Backslash' : sym[ch] || (/[a-z]/i.test(ch) ? 'Key' + ch.toUpperCase() : /[0-9]/.test(ch) ? 'Digit' + ch : null);
+            if (!code) continue;
+            const send = t => evalJs(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('${t}', { code: '${code}', bubbles: true, cancelable: true }))`);
+            if (shift) await evalJs(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft', bubbles: true, cancelable: true }))`);
+            await send('keydown'); await send('keyup');
+            if (shift) await evalJs(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft', bubbles: true, cancelable: true }))`);
+            await new Promise(r => setTimeout(r, 60));
+        }
     } else if (a === '--key') {                            // --key KeyA: a key down and up on the screen
         const code = args.shift();
         for (const t of ['keydown', 'keyup']) {

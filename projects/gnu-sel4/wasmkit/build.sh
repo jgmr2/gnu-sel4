@@ -71,7 +71,7 @@ WD="$OUT/webdesk-obj"; mkdir -p "$WD"
 CC="$OUT/../sysroot/bin/sel4-cc"
 WFLAGS="-O2 -DWEBDESK -DUI_EMBED -I$D/apps/compositor -I$D/desktop -I$D/console -I$D/include -I$GEN"
 for f in apps/compositor/main apps/compositor/wm apps/compositor/render apps/compositor/shell \
-         apps/webdesk/embed desktop/gfx desktop/theme desktop/ui console/keymap console/layouts apps/files/fsops; do
+         apps/webdesk/embed apps/webdesk/webterm console/term desktop/gfx desktop/theme desktop/ui console/keymap console/layouts apps/files/fsops; do
     "$CC" $WFLAGS -c "$D/$f.c" -o "$WD/$(basename "$f").o"
 done
 "$CC" $WFLAGS -Dmain=files_main -c "$D/apps/files/files.c" -o "$WD/files.o"

@@ -18,6 +18,8 @@
 void embed_launch(struct comp *c, const char *const argv[]);
 int files_main(int argc, char **argv);
 int settings_main(int argc, char **argv);
+int webterm_main(int argc, char **argv);                 /* webterm.c */
+void embed_term_bytes(const char *s, size_t n);
 
 struct ewin {
     bool used, dirty, quit;
@@ -26,13 +28,15 @@ struct ewin {
     struct comp_surface surf;
     int win, ctrl, shift, px, py;
     long tick_next;
+    void (*poll)(void), (*on_close)(void);   /* a program with a device to watch: each frame, and at its end */
+    bool raw;                                /* the keyboard's bytes as they come (a terminal) */
     struct ui_zones zs;
 };
 static struct ewin E[MAX_WINDOWS];
 static struct ewin *cur;                  /* the one whose callback runs */
+static struct ewin *last;                 /* the window ui_run made last */
 static struct comp *C;
 static const char *launching;
-static char title_buf[MAX_WINDOWS][64];
 
 static void enter(struct ewin *e)
 {
@@ -76,6 +80,7 @@ static void draw(struct ewin *e)
 static void destroy(struct ewin *e)
 {
     int i = e->win;
+    if (e->on_close) { enter(e); e->on_close(); leave(); }
     free(e->surf.px);
     memset(e, 0, sizeof *e);
     if (C->ptr_win == i) C->ptr_win = -1;
@@ -125,24 +130,10 @@ int ui_run(struct ui_app *a)
     w->toplevel = w->xdg_surf = (struct wl_resource *)e;     /* only tested for being set */
     draw(e);
     e->tick_next = now_ms() + 1000;
+    last = e;
+    e->raw = !strcmp(e->name, "wlterm");
     wm_map(C, i);
     return 0;
-}
-
-/* ---------------- a terminal: with fork, a shell on a pty; for now a note ---------------- */
-
-static void term_draw(struct canvas *c)
-{
-    gfx_text(c, 16, 16, "Terminal", ui_theme.win_text);
-    gfx_text(c, 16, 44, "El shell necesita fork en el navegador (en construccion).", ui_theme.win_text);
-    gfx_text(c, 16, 64, "Mientras tanto: reinicia con ?text para el shell.", ui_theme.win_text);
-}
-
-static int term_main(int argc, char **argv)
-{
-    (void)argc; (void)argv;
-    struct ui_app a = { .title = "Terminal", .app_id = "wlterm", .w = 640, .h = 380, .draw = term_draw };
-    return ui_run(&a);
 }
 
 void embed_launch(struct comp *c, const char *const argv[])
@@ -153,12 +144,18 @@ void embed_launch(struct comp *c, const char *const argv[])
     int argc = 0;
     while (argv[argc]) argc++;
     int (*mainf)(int, char **) = !strcmp(b, "files") ? files_main : !strcmp(b, "settings") ? settings_main :
-                                 !strcmp(b, "wlterm") ? term_main : NULL;
+                                 !strcmp(b, "wlterm") ? webterm_main : NULL;
     if (!mainf) return;
     launching = b;
     char *av[16];
     for (int k = 0; k < argc && k < 15; k++) av[k] = (char *)argv[k], av[k + 1] = NULL;
     mainf(argc < 15 ? argc : 15, av);
+}
+
+/* a program with a device to watch (the terminal's pty): called every frame, and when it ends */
+void embed_hooks(void (*poll_fn)(void), void (*close_fn)(void))
+{
+    if (last) { last->poll = poll_fn; last->on_close = close_fn; }
 }
 
 /* ---------------- what the compositor tells a client (proto.c's calls) ---------------- */
@@ -176,6 +173,7 @@ void proto_send_frames(struct comp *c, uint32_t msec)
             e->tick_next = now + 1000;
             if (e->app.tick) { enter(e); e->app.tick(); leave(); }
         }
+        if (e->poll) { enter(e); e->poll(); leave(); }
         if (e->quit) { destroy(e); continue; }
         if (e->dirty) { draw(e); c->dirty = true; }
     }
@@ -183,7 +181,6 @@ void proto_send_frames(struct comp *c, uint32_t msec)
 
 void proto_send_key(struct comp *c, uint32_t key, uint32_t state)
 {
-    (void)c;
     struct ewin *e = c->focus >= 0 ? of_win(c->focus) : NULL;
     if (!e) return;
     enter(e);
@@ -263,12 +260,15 @@ void proto_close(struct comp *c, int i)
     if (e) destroy(e);
 }
 
-/* typed text goes to the program with the keyboard (the Start menu's search has it first) */
-void embed_text(const char *s)
+/* typed text goes to the program with the keyboard (the Start menu's search has it first); a
+ * terminal takes every byte the keyboard layer makes, control ones and sequences too */
+void embed_text(const char *s, size_t n)
 {
-    if (!C || C->focus < 0 || (unsigned char)s[0] < 0x20 || s[0] == 0x7f) return;
+    if (!C || C->focus < 0 || !n) return;
     struct ewin *e = of_win(C->focus);
-    if (!e || !e->app.text) return;
+    if (!e) return;
+    if (e->raw) { embed_term_bytes(s, n); return; }
+    if ((unsigned char)s[0] < 0x20 || s[0] == 0x7f || !e->app.text) return;
     enter(e);
     e->app.text(s);
     leave();
