@@ -486,7 +486,7 @@ static bool page(int s, uintptr_t v, bool zero)
         x = frame_get(&recycled);
     }
     if (!x) return page_fail(s, v, frame_why);
-    if (!map_frame(CAP_PTR(x), sl->vspace, v, seL4_ReadWrite)) {
+    if (!map_frame(CAP_PTR(x), sl->vspace, v, v == PROC_VDSO ? seL4_CanRead : seL4_ReadWrite)) {
         frame_put(x);
         return page_fail(s, v, "map");
     }
@@ -721,7 +721,8 @@ bool slot_make(int s)
                         call, BADGE_PPC | s) ||
         seL4_CNode_Copy(sl->cnode, PROC_NTFN_CAP, PROC_CNODE_BITS, CN(sl->ntfn), seL4_AllRights))
         return false;
-    if (!mem_ensure(s, PROC_BUF_BASE, 0x10000) || !mem_ensure(s, PROC_IPCBUF, 4096)) return false;
+    if (!mem_ensure(s, PROC_BUF_BASE, 0x10000) || !mem_ensure(s, PROC_IPCBUF, 4096) ||
+        !mem_ensure(s, PROC_VDSO, 4096)) return false;
     uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
     if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
                           seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
@@ -756,6 +757,12 @@ void mem_thread_free(int ts, int leader_slot)
     (void)leader_slot;
     struct slot *sl = &slots[ts];
     sl->leader_slot = -1;
+}
+
+void *mem_vdso_ptr(int s)
+{
+    if (s < 0 || s >= PROC_SLOTS || !slots[s].made || !mem_has_page(s, PROC_VDSO)) return NULL;
+    return (void *)proc_win(s, PROC_VDSO);
 }
 
 /* Process memory: total and free (unused or returned), in bytes */

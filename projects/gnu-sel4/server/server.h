@@ -274,6 +274,8 @@ uint32_t mem_kframe_alloc(void);
 void *mem_kframe_ptr(uint32_t frame);
 void mem_kframe_free(uint32_t frame);
 bool mem_map_kframe(int s, uintptr_t v, uint32_t frame, bool write);
+void *mem_vdso_ptr(int s);
+void proc_vdso_sync(struct proc *p);
 bool text_cache_fault(int slot, uint32_t ino, uintptr_t vaddr, uint64_t file_off, size_t filesz);
 void text_cache_premap(int slot, uint32_t ino, uintptr_t entry_vaddr);
 void text_cache_invalidate(uint32_t ino);

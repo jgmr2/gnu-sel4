@@ -23,6 +23,7 @@
 #include "server.h"
 #include "arch.h"
 #include "syscall_nr.h"
+#include <sel4posix/vdso.h>
 
 /* ELF64 (the server has no libc nor <elf.h>) */
 typedef struct {
@@ -483,6 +484,7 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
         return -ENOMEM;
     }
     proc_apply_nice(c);                 /* the slot may come from a process with another nice */
+    proc_vdso_sync(c);
 
     /* The child starts at entry (which longjmps to the fork point) with a
      * temporary stack inside the copied memory */
@@ -509,6 +511,7 @@ static void vfork_wake_parent(struct proc *c)
     if (vp && vp->vfork_wait == c->pid) {
         vp->vfork_wait = 0;
         vp->vfork_done = c->pid;
+        proc_vdso_sync(vp);
         proc_wake(vp);
     }
 }
@@ -562,6 +565,7 @@ static long sys_vfork(uintptr_t sp, uintptr_t entry, uintptr_t tls)
     vfs_fork(c, cur);
     c->vfork_parent = cur->pid;
     cur->vfork_wait = c->pid;
+    proc_vdso_sync(cur);
     proc_apply_nice(c);
 
     seL4_UserContext ctx;
@@ -1380,6 +1384,7 @@ long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64
         if (!q || (q != cur && q->ppid != cur->pid)) return -ESRCH;
         if (a2 < 0) return -EINVAL;
         q->pgid = a2 ? a2 : q->pid;
+        proc_vdso_sync(q);
         return 0;
     case __NR_getpgid:
         q = a1 ? proc_by_pid(a1) : cur;
@@ -1388,6 +1393,7 @@ long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64
     case __NR_setsid:
         if (cur->pgid == cur->pid) return -EPERM;
         cur->sid = cur->pgid = cur->pid;
+        proc_vdso_sync(cur);
         return cur->sid;
     case __NR_getsid:
         q = a1 ? proc_by_pid(a1) : cur;
@@ -1442,6 +1448,24 @@ long proc_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64
 /* ------------------------------------------------------------------ */
 /* Initial process                                                    */
 /* ------------------------------------------------------------------ */
+
+void proc_vdso_sync(struct proc *p)
+{
+    if (!p || p->mem_slot < 0) return;
+    struct posix_vdso *v = (struct posix_vdso *)mem_vdso_ptr(p->mem_slot);
+    if (!v) return;
+    if (p->vfork_wait || p->vfork_parent) {
+        v->magic = 0;
+        return;
+    }
+    v->pid  = p->pid;
+    v->ppid = p->ppid;
+    v->pgid = p->pgid;
+    v->sid  = p->sid;
+    v->uid  = p->uid;  v->euid = p->euid; v->suid = p->suid;
+    v->gid  = p->gid;  v->egid = p->egid; v->sgid = p->sgid;
+    v->magic = POSIX_VDSO_MAGIC;
+}
 
 void proc_init(void)
 {

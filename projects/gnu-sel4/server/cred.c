@@ -12,6 +12,7 @@
 #include <string.h>
 #include "server.h"
 #include "syscall_nr.h"
+#include <sel4posix/vdso.h>
 
 #define NO_CHANGE ((uint32_t)-1)
 
@@ -37,6 +38,7 @@ void cred_exec(struct proc *p, uint32_t mode, uint32_t file_uid, uint32_t file_g
     if (mode & 02000) p->egid = file_gid;
     p->suid = p->euid;
     p->sgid = p->egid;
+    proc_vdso_sync(p);
 }
 
 bool cred_in_group(const struct proc *p, uint32_t gid)
@@ -106,17 +108,18 @@ long cred_syscall(long nr, int64_t a1, int64_t a2, int64_t a3)
     struct proc *p = cur;
     bool priv = p->euid == 0;
     uint32_t x1 = a1, x2 = a2, x3 = a3;
+    long r = -ENOSYS;
     switch (nr) {
     case __NR_getuid:  return p->uid;
     case __NR_geteuid: return p->euid;
     case __NR_getgid:  return p->gid;
     case __NR_getegid: return p->egid;
     case __NR_setuid:                                   /* privileged: all three; else only euid */
-        if (priv) { p->uid = p->euid = p->suid = x1; return 0; }
-        return set_res(&p->uid, &p->euid, &p->suid, NO_CHANGE, x1, NO_CHANGE, false);
+        if (priv) { p->uid = p->euid = p->suid = x1; r = 0; break; }
+        r = set_res(&p->uid, &p->euid, &p->suid, NO_CHANGE, x1, NO_CHANGE, false); break;
     case __NR_setgid:
-        if (priv) { p->gid = p->egid = p->sgid = x1; return 0; }
-        return set_res(&p->gid, &p->egid, &p->sgid, NO_CHANGE, x1, NO_CHANGE, false);
+        if (priv) { p->gid = p->egid = p->sgid = x1; r = 0; break; }
+        r = set_res(&p->gid, &p->egid, &p->sgid, NO_CHANGE, x1, NO_CHANGE, false); break;
     case __NR_setreuid: {                               /* the saved uid follows a new effective one */
         if (!priv && ((x1 != NO_CHANGE && x1 != p->uid && x1 != p->euid) ||
                       (x2 != NO_CHANGE && !one_of(x2, p->uid, p->euid, p->suid))))
@@ -125,7 +128,7 @@ long cred_syscall(long nr, int64_t a1, int64_t a2, int64_t a3)
         if (x1 != NO_CHANGE) p->uid = x1;
         if (x2 != NO_CHANGE) p->euid = x2;
         if (x1 != NO_CHANGE || (x2 != NO_CHANGE && x2 != olduid)) p->suid = p->euid;
-        return 0;
+        r = 0; break;
     }
     case __NR_setregid: {
         if (!priv && ((x1 != NO_CHANGE && x1 != p->gid && x1 != p->egid) ||
@@ -135,10 +138,10 @@ long cred_syscall(long nr, int64_t a1, int64_t a2, int64_t a3)
         if (x1 != NO_CHANGE) p->gid = x1;
         if (x2 != NO_CHANGE) p->egid = x2;
         if (x1 != NO_CHANGE || (x2 != NO_CHANGE && x2 != oldgid)) p->sgid = p->egid;
-        return 0;
+        r = 0; break;
     }
-    case __NR_setresuid: return set_res(&p->uid, &p->euid, &p->suid, x1, x2, x3, priv);
-    case __NR_setresgid: return set_res(&p->gid, &p->egid, &p->sgid, x1, x2, x3, priv);
+    case __NR_setresuid: r = set_res(&p->uid, &p->euid, &p->suid, x1, x2, x3, priv); break;
+    case __NR_setresgid: r = set_res(&p->gid, &p->egid, &p->sgid, x1, x2, x3, priv); break;
     case __NR_getresuid:                                /* -> MR1..MR3 (the runtime fills the pointers) */
         microkit_mr_set(1, p->uid); microkit_mr_set(2, p->euid); microkit_mr_set(3, p->suid);
         return 0;
@@ -161,5 +164,6 @@ long cred_syscall(long nr, int64_t a1, int64_t a2, int64_t a3)
     case __NR_setfsuid: return p->euid;                 /* follows euid: report it, change nothing */
     case __NR_setfsgid: return p->egid;
     }
-    return -ENOSYS;
+    if (r == 0) proc_vdso_sync(p);
+    return r;
 }

@@ -29,6 +29,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sel4posix/batch.h>
+#include <sel4posix/vdso.h>
 #include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/time.h>
@@ -1334,7 +1335,51 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
     case SYS_set_thread_area: return set_fs_base(a1);
     case SYS_set_tid_address: return server_call(SYS_set_tid_address, a1, 0, 0, 0, 0, 0);
     case SYS_gettid:          return __rt_tid ? __rt_tid : (__rt_tid = server_call(SYS_gettid, 0, 0, 0, 0, 0, 0));
-    case SYS_getpid:          return getpid_cached();
+    case SYS_getpid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->pid;
+        return getpid_cached();
+    }
+    case SYS_getppid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->ppid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
+    case SYS_getpgrp: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->pgid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
+    case SYS_getpgid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (a1 == 0 && v->magic == POSIX_VDSO_MAGIC) return v->pgid;
+        return server_call(n, a1, 0, 0, 0, 0, 0);
+    }
+    case SYS_getsid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (a1 == 0 && v->magic == POSIX_VDSO_MAGIC) return v->sid;
+        return server_call(n, a1, 0, 0, 0, 0, 0);
+    }
+    case SYS_getuid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->uid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
+    case SYS_geteuid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->euid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
+    case SYS_getgid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->gid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
+    case SYS_getegid: {
+        const volatile struct posix_vdso *v = (const volatile struct posix_vdso *)PROC_VDSO;
+        if (v->magic == POSIX_VDSO_MAGIC) return v->egid;
+        return server_call(n, 0, 0, 0, 0, 0, 0);
+    }
     /* processes */
     case SYS_fork:
     case SYS_vfork:          return sys_fork();
