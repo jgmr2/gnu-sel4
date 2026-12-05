@@ -180,13 +180,15 @@ network_copy.elf: libsddf_util_debug.a
 SBIN_APPS = init poweroff $(E2FS_PROGS)
 SBIN_LINKS := reboot:poweroff halt:poweroff fsck.ext2:e2fsck mkfs.ext2:mke2fs
 SETUID_APPS := passwd sudo
+# the browser port's desktop: wasmkit/build.sh compiles it, never a native program
+WASM_APPS := webdesk
 DESKTOP_APPS := compositor wlterm wldemo wltest fbtest greeter files settings
 ifeq ($(PROFILE),cloud)
 APPS := init poweroff mount netcfg login passwd mol man
 else ifeq ($(PROFILE),desktop)
-APPS := $(notdir $(wildcard $(POSIX)/apps/*))
+APPS := $(filter-out $(WASM_APPS),$(notdir $(wildcard $(POSIX)/apps/*)))
 else
-APPS := $(filter-out $(DESKTOP_APPS),$(notdir $(wildcard $(POSIX)/apps/*)))
+APPS := $(filter-out $(DESKTOP_APPS) $(WASM_APPS),$(notdir $(wildcard $(POSIX)/apps/*)))
 endif
 BINS := $(addprefix bin/,$(APPS))
 .SECONDEXPANSION:
