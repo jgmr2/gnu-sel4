@@ -31,8 +31,8 @@ ncurses, nano, coreutils, bash, findutils, grep, sed, gawk, diffutils, tar, gzip
 autoconf/automake (need perl), binutils, git, curl, openssl/mbedTLS, sqlite, jq, gettext, bc.
 
 ## Before anything public
-Remove the test account x/holamundo and the auto-login; privacy policy for the usage log; Google
-login only identifies (scope drive.file first; restricted scopes need verification).
+Remove the desktop branch's test account and its auto-login; privacy policy for the usage log;
+GitHub login only identifies (no repository scopes).
 
 ## First step for the next session
 List real Java support tickets (application, Java version asked for, the error, today's fix):
