@@ -727,6 +727,11 @@ bool slot_make(int s)
     if (!mem_ensure(s, PROC_BUF_BASE, 0x10000) || !mem_ensure(s, PROC_IPCBUF, 4096) ||
         !mem_ensure(s, PROC_VDSO, 4096)) return false;
     uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
+    /* On an SMP kernel the context comes bound to an anchor TCB that put it on core s % cores
+     * (microkit/0003): free it for this slot's thread. Without one this does nothing */
+#ifndef __wasm__
+    seL4_SchedContext_Unbind(SCHED_POOL(s));
+#endif
     if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
                           seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
         seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf)) ||
