@@ -134,6 +134,7 @@ long fbdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t a
     struct fbcon_ipc *ip = ipc();
     uint32_t w = ip ? ip->fb_w : 1280, h = ip ? ip->fb_h : 800, st = ip ? ip->fb_stride : 1280;
     if (req == 0x4600 /* FBIOGET_VSCREENINFO */) {
+        if (!ip) return -ENODEV;          /* no display: a text-only system */
         struct linux_fb_var v;
         memset(&v, 0, sizeof v);
         v.xres = v.xres_virtual = w;

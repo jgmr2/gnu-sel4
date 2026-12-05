@@ -7,6 +7,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
 const CTL = 0x10000, PD_SIZE = 1024, PD0 = CTL + 1024, CH_OFF = 560, NAME_OFF = 688;
 const CONSOLE_IN = 0x04220000, CONSOLE_IN_SIZE = 0x1000, CONSOLE_KEYS = 2;
+
+// KeyboardEvent.code to Linux's key codes (input-event-codes.h)
+const KEYS = { Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8, Digit8: 9, Digit9: 10,
+    Digit0: 11, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, KeyQ: 16, KeyW: 17, KeyE: 18, KeyR: 19, KeyT: 20, KeyY: 21,
+    KeyU: 22, KeyI: 23, KeyO: 24, KeyP: 25, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29, KeyA: 30,
+    KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38, Semicolon: 39, Quote: 40,
+    Backquote: 41, ShiftLeft: 42, Backslash: 43, KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
+    Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, NumpadMultiply: 55, AltLeft: 56, Space: 57, CapsLock: 58,
+    F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68, Numpad7: 71, Numpad8: 72,
+    Numpad9: 73, NumpadSubtract: 74, Numpad4: 75, Numpad5: 76, Numpad6: 77, NumpadAdd: 78, Numpad1: 79, Numpad2: 80,
+    Numpad3: 81, Numpad0: 82, NumpadDecimal: 83, IntlBackslash: 86, F11: 87, F12: 88, NumpadEnter: 96,
+    ControlRight: 97, NumpadDivide: 98, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105,
+    ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111, MetaLeft: 125, MetaRight: 126,
+    ContextMenu: 127 };
 const out = document.getElementById('out');
 const log = s => { out.textContent += s; };
 const t0 = performance.now();
@@ -62,6 +76,61 @@ if (idx.console !== undefined) {
 const say = s => term ? term.write(s.replace(/\n/g, '\r\n')) : log(s);
 
 const region = Object.fromEntries(sys.regions.map(r => [r.name, r]));
+
+// The display, when the system has one (regions fbcon_ipc and fb): the page plays fbcon's part,
+// as the console PD does on seL4. It tells the geometry, turns the keyboard and the mouse into
+// the rings' events (fbcon_ipc.h) and draws the screen onto a canvas while a program owns it
+// (fb_owner = 1, set by writing /dev/fb0); until then the terminal shows. ?text: no display.
+if (region.fbcon_ipc && region.fb && !params.has('text')) {
+    const W = 1280, H = 800, IPC = region.fbcon_ipc.addr, FB = region.fb.addr;
+    const ipc = new Uint32Array(memory.buffer, IPC, 1032 / 4 + 2 * 1040 / 4);
+    ipc.set([0x46424330, W, H, W, 32, 0, 0, 0]);
+    const RING = [32 / 4, (32 + 1032) / 4];                  // kbd and mouse rings, in words
+    const push = (ring, type, code, value) => {
+        const r = RING[ring], head = Atomics.load(ipc, r), next = (head + 1) & 127;
+        if (next === Atomics.load(ipc, r + 1)) return;
+        const e = r + 2 + head * 2;
+        ipc[e] = type | code << 16; ipc[e + 1] = value >>> 0;
+        Atomics.store(ipc, r, next);
+    };
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H; canvas.id = 'screen'; canvas.tabIndex = 0; canvas.hidden = true;
+    document.body.append(canvas);
+    const g = canvas.getContext('2d', { alpha: false });
+    const img = new ImageData(W, H), px = new Uint8Array(img.data.buffer), fb = new Uint8Array(memory.buffer, FB, W * H * 4);
+    let shown = false;
+    const frame = () => {
+        const on = Atomics.load(ipc, 5) === 1;
+        if (on !== shown) {
+            shown = on; canvas.hidden = !on; document.getElementById('terminal').hidden = on;
+            if (on) canvas.focus(); else term?.focus();
+        }
+        if (on) {
+            px.set(fb);
+            for (let i = 0; i < px.length; i += 4) { const b = px[i]; px[i] = px[i + 2]; px[i + 2] = b; px[i + 3] = 255; }
+            g.putImageData(img, 0, 0);
+        }
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    window.wasmkitScreen = { push, ipc };
+    const send = () => notify('posix_server', 25);           // FBCON_CH
+    const down = (e, v) => {
+        const k = KEYS[e.code]; if (!k) return;
+        e.preventDefault(); push(0, 1, k, v); push(0, 0, 0, 0); send();
+    };
+    canvas.addEventListener('keydown', e => down(e, e.repeat ? 2 : 1));
+    canvas.addEventListener('keyup', e => down(e, 0));
+    const pos = e => { const r = canvas.getBoundingClientRect();
+        push(1, 3, 0, Math.round((e.clientX - r.left) / r.width * 32767));
+        push(1, 3, 1, Math.round((e.clientY - r.top) / r.height * 32767)); };
+    canvas.addEventListener('mousemove', e => { pos(e); push(1, 0, 0, 0); send(); });
+    const BTN = [0x110, 0x112, 0x111];
+    canvas.addEventListener('mousedown', e => { canvas.focus(); pos(e); push(1, 1, BTN[e.button] ?? 0x110, 1); push(1, 0, 0, 0); send(); });
+    canvas.addEventListener('mouseup', e => { pos(e); push(1, 1, BTN[e.button] ?? 0x110, 0); push(1, 0, 0, 0); send(); });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); push(1, 2, 8, e.deltaY < 0 ? 1 : -1); push(1, 0, 0, 0); send(); }, { passive: false });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+}
 const procs = [];
 window.wasmkit = { memory };                         // for inspection from the console
 say(`wasmkit: ${sys.pds.length} protection domains, ${(end >> 20)} MiB of shared memory, loaded in ${Math.round(performance.now() - t0)} ms\n`);
