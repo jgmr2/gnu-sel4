@@ -9,13 +9,14 @@ reads the "TEST ..." lines from the serial port. Exits with 0 only if all of the
   usage: tools/test.py [--no-net] [--slow] [--only NAME,...] [--timeout SECONDS]
          tools/test.py --script FILE    runs only FILE (sh) in the guest and prints its output
          tools/test.py --keep-disk ...  leaves the disk copy in build/test-disk.img
+         BUILD_DIR=build-ci TEST_DISK=build-ci/fresh-disk.img tools/test.py   another build and its disk
                                         (measurements, quick experiments: no test suite)
 """
 import argparse, fcntl, os, select, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
-DISK = os.path.join(PROJ, "disk.img")
+DISK = os.environ.get("TEST_DISK") or os.path.join(PROJ, "disk.img")   # TEST_DISK=: a fresh one (make DISK=...)
 BUILD = os.environ.get("BUILD_DIR") or os.path.join(PROJ, "build")   # docker compose: build-docker/
 # The copy goes next to the disk itself (disk.img may be a link to a faster disk)
 COPY = os.environ.get("TEST_COPY") or os.path.join(os.path.dirname(os.path.realpath(DISK)), "test-disk.img")   # TEST_COPY=: another
@@ -91,6 +92,9 @@ def main():
     if a.script:
         shutil.copy(a.script, SCRIPT)
         cmds.append("write %s /etc/test.script" % rel(SCRIPT))
+    for pair in os.environ.get("TEST_FILES", "").split():   # TEST_FILES="host:/guest ...": files onto the copy
+        host, guest = pair.split(":", 1)
+        cmds.append("write %s %s" % (rel(os.path.abspath(host)), guest))
     with open(CMDS, "w") as f:
         f.write("\n".join(cmds) + "\n")
     r = subprocess.run(debugfs + ["-w", "-f", rel(CMDS), "%s?offset=1048576" % rel(COPY)],
@@ -120,6 +124,10 @@ def main():
             "-serial", "stdio", "-monitor", "none",
             "-drive", "file=%s,format=raw,if=none,id=hd" % COPY, "-device", "virtio-blk-pci,drive=hd,addr=0x3.0",
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,addr=0x4.0"]
+    if os.environ.get("QEMU_SMP"):                   # QEMU_SMP=2: more cores (an smp-* MICROKIT_CONFIG build)
+        qemu += ["-smp", os.environ["QEMU_SMP"]]
+    if os.environ.get("QEMU_PIN"):                   # QEMU_PIN=2: QEMU on that host CPU only (benchmarks)
+        qemu = ["taskset", "-c", os.environ["QEMU_PIN"]] + qemu
     p = subprocess.Popen(qemu, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     os.set_blocking(p.stdout.fileno(), False)
     end, results, buf, t0, done = None, [], b"", time.time(), None   # done: when the end was seen

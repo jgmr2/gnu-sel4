@@ -35,8 +35,9 @@ export SDDF            ?= $(LIBVMM)/dep/sddf
 export POSIX           := $(abspath .)
 
 IMAGE := $(BUILD_DIR)/loader.img
-# Host port forwards: host:8090 -> native GNU/seL4 (10.0.2.16):8080, host:2223 -> sshd:22
-HOSTFWD ?= hostfwd=tcp::8090-10.0.2.16:8080,hostfwd=tcp::2223-10.0.2.16:22
+# Host port forwards: host:8090 -> native GNU/seL4 (10.0.2.16):8080, host:2223 -> sshd:22.
+# Bound to 127.0.0.1: a development disk has known accounts, so it is not reachable from the LAN
+HOSTFWD ?= hostfwd=tcp:127.0.0.1:8090-10.0.2.16:8080,hostfwd=tcp:127.0.0.1:2223-10.0.2.16:22
 
 all: $(BUILD_DIR)/Makefile
 	$(MAKE) -C $(BUILD_DIR) all

@@ -252,6 +252,7 @@ static struct shm {
     int refs;                                 /* open file descriptions (vfs.c) */
     uint32_t maps;                            /* pages mapped into processes */
     uint32_t npages;
+    uint64_t size;                            /* in bytes, as ftruncate/write left it (<= npages * 4096) */
     uint32_t *dir[SHM_DIR];
 } shms[SHM_MAX];
 
@@ -310,7 +311,7 @@ long mem_shm_new(void)
 
 void mem_shm_ref(int id) { shms[id].refs++; }
 void mem_shm_unref(int id) { shms[id].refs--; shm_maybe_free(id); }
-uint64_t mem_shm_size(int id) { return (uint64_t)shms[id].npages * 4096; }
+uint64_t mem_shm_size(int id) { return shms[id].size; }
 
 /* ftruncate: growing creates zeroed pages; shrinking only if nobody has them mapped */
 long mem_shm_truncate(int id, uint64_t size)
@@ -332,6 +333,8 @@ long mem_shm_truncate(int id, uint64_t size)
         uint32_t *e = shm_slot(m, --m->npages, false);
         if (e && *e) { frame_put(*e); *e = 0; mem_pages_used--; }
     }
+    /* the byte size, not the pages' (a heredoc of 10000 bytes read back as 12288 with zeros) */
+    m->size = size < (uint64_t)m->npages * 4096 ? size : (uint64_t)m->npages * 4096;
     return 0;
 }
 
@@ -339,7 +342,7 @@ long mem_shm_truncate(int id, uint64_t size)
 long mem_shm_rw(int id, uint64_t off, void *buf, size_t len, bool write)
 {
     struct shm *m = &shms[id];
-    uint64_t size = (uint64_t)m->npages * 4096;
+    uint64_t size = write ? (uint64_t)m->npages * 4096 : m->size;   /* a write grew it first (vfs.c) */
     if (off >= size) return write ? -ENOSPC : 0;
     if (len > size - off) len = size - off;
     size_t done = 0;
@@ -724,6 +727,11 @@ bool slot_make(int s)
     if (!mem_ensure(s, PROC_BUF_BASE, 0x10000) || !mem_ensure(s, PROC_IPCBUF, 4096) ||
         !mem_ensure(s, PROC_VDSO, 4096)) return false;
     uint32_t ipcbuf = sl->dir[PROC_IPCBUF >> 22][(PROC_IPCBUF >> 12) & 1023];
+    /* On an SMP kernel the context comes bound to an anchor TCB that put it on core s % cores
+     * (microkit/0003): free it for this slot's thread. Without one this does nothing */
+#ifndef __wasm__
+    seL4_SchedContext_Unbind(SCHED_POOL(s));
+#endif
     if (seL4_TCB_SetSpace(sl->tcb, sl->fault_ep, sl->cnode,
                           seL4_CNode_CapData_new(0, 64 - PROC_CNODE_BITS).words[0], sl->vspace, 0) ||
         seL4_TCB_SetIPCBuffer(sl->tcb, PROC_IPCBUF, CAP_PTR(ipcbuf)) ||

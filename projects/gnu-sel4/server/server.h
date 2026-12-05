@@ -182,7 +182,8 @@ struct proc {
 extern struct proc procs[NPROC];
 extern struct proc *cur;            /* process that made the current call */
 extern bool reply_direct;           /* the call put its data at the program's buffer (POSIX_DIRECT) */
-extern uintptr_t client_buf;        /* its shared buffer (in its slot's window) */
+extern uintptr_t client_buf;
+long vfs_statat_many(long dirfd, long count, long flags);   /* POSIX_SYS_STATAT_MANY (vfs.c) */        /* its shared buffer (in its slot's window) */
 
 #define FS_CH        21             /* SERVER_FS_CHANNEL_ID in meta.py */
 #define NET_CH       23             /* SERVER_NET_CHANNEL_ID in meta.py (to netstack) */

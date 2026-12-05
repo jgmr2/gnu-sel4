@@ -127,9 +127,9 @@ rt_%.o: $(POSIX)/runtime/%.c $(RT_DEPS)
 rt_crt0.o: $(POSIX)/runtime/crt0$(if $(filter aarch64,$(ARCH)),-aarch64).S
 	clang --target=$(ARCH)-linux-musl -I$(POSIX)/include -c $< -o $@
 $(SYSROOT)/lib/crt0.o: rt_crt0.o
-	cp $< $@
+	mkdir -p $(dir $@) && cp $< $@
 $(SYSROOT)/lib/libsel4posix.a: rt_start.o rt_syscall.o
-	rm -f $@ && llvm-ar rcs $@ $^
+	mkdir -p $(dir $@) && rm -f $@ && llvm-ar rcs $@ $^
 $(SEL4CC): $(POSIX)/tools/sel4-cc
 	mkdir -p $(dir $@) && cp $< $@ && echo $(ARCH) > $(SYSROOT)/arch
 $(SEL4CXX): $(POSIX)/tools/sel4-c++
@@ -145,6 +145,12 @@ $(LIBCXX): $(SYSROOT_READY) $(POSIX)/ports/libcxx/build-libcxx.sh
 LLVM_BUILT := llvm/.built
 $(LLVM_BUILT): $(SYSROOT_READY) $(LIBCXX) $(POSIX)/ports/llvm/build-llvm.sh
 	$(POSIX)/ports/llvm/build-llvm.sh $(LLVM_SRC) llvm $(SYSROOT)
+llvm/bin/clang llvm/bin/lld: $(LLVM_BUILT) ;
+
+# The native compiler (clang + lld running on GNU/seL4) takes the longest of the whole build:
+# NATIVE_LLVM=0 leaves it out (CI does; cc, gcc and ld are then not on the disk)
+NATIVE_LLVM ?= 1
+LLVM_BINS := $(if $(filter 1,$(NATIVE_LLVM)),llvm/bin/clang:clang llvm/bin/lld:lld)
 
 # --- netstack: FreeBSD TCP/IP stack (F-Stack) ---
 FSTACK := $(TP)/f-stack
@@ -281,7 +287,7 @@ ifeq ($(PROFILE),cloud)
 EXTRA_BINS := dash.bin:dash coreutils.bin:coreutils dropbear.bin:dropbearmulti e2fsprogs/bin/e2fsck:e2fsck
 else
 EXTRA_BINS := dash.bin:dash sudo/bin/sudo:sudo sudo/bin/visudo:visudo coreutils.bin:coreutils zsh/Src/zsh:zsh vim.bin:vim curl.bin:curl \
-	      socat.bin:socat dropbear.bin:dropbearmulti llvm/bin/clang:clang llvm/bin/lld:lld $(GNU_BINS) \
+	      socat.bin:socat dropbear.bin:dropbearmulti $(LLVM_BINS) $(GNU_BINS) \
 	      $(foreach p,$(NC_PROGS),ncurses/inst/usr/bin/$(p):$(p)) \
 	      $(foreach p,$(PROCPS_PROGS),procps/bin/$(p):$(p)) \
 	      $(foreach p,$(E2FS_PROGS),e2fsprogs/bin/$(p):$(p))

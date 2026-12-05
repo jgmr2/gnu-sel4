@@ -1,0 +1,122 @@
+From dd360f545af57e481cb2504ac3eaa5ac2f40b001 Mon Sep 17 00:00:00 2001
+From: x <joseguadalupemr@protonmail.com>
+Date: Sat, 5 Dec 2026 14:04:36 -0600
+Subject: [PATCH] tool: <cap_sched_pool> spreads its contexts over the cores of
+ an SMP kernel (GNU/seL4)
+
+The initialiser configures a scheduling context on the core of the TCB bound to it, and on core 0
+when none is: each context of the pool gets an anchor TCB on core i % cores that never runs. The PD
+unbinds it before giving the context to a thread of its own.
+---
+ tool/microkit/src/capdl/builder.rs | 47 ++++++++++++++++++++++++++++++
+ tool/microkit/src/sdf/cspace.rs    |  8 +++--
+ 2 files changed, 52 insertions(+), 3 deletions(-)
+
+diff --git a/tool/microkit/src/capdl/builder.rs b/tool/microkit/src/capdl/builder.rs
+index 05952d5..aa8e609 100644
+--- a/tool/microkit/src/capdl/builder.rs
++++ b/tool/microkit/src/capdl/builder.rs
+@@ -1354,10 +1354,31 @@ pub fn build_capdl_spec(
+                 count,
+                 budget,
+                 period,
++                cores,
+             } = cap_map.cap_type
+             {
+                 let bits = count.next_power_of_two().ilog2() as u8;
+                 let mut slots = Vec::new();
++                // With cores="N" on an SMP kernel, context i is configured on core i % N: the
++                // initialiser configures a context on the core of the TCB it is bound to (and
++                // on core 0 when none is), so each gets an anchor TCB that never runs, with
++                // the PD's CSpace, VSpace and IPC buffer. The PD unbinds it before using it.
++                let cores = cores.min(kernel_config.num_cores as u64);
++                let (anchor_slots, anchor_ipc) = if cores > 1 {
++                    match &spec_container.get_root_object(pd_shadow_cspaces[&pd.name].tcb).unwrap().object {
++                        Object::Tcb(t) => (
++                            t.slots
++                                .iter()
++                                .filter(|cte| matches!(cte.slot.0, 0 | 1 | 4))
++                                .cloned()
++                                .collect::<Vec<_>>(),
++                            t.extra.ipc_buffer_addr,
++                        ),
++                        _ => unreachable!(),
++                    }
++                } else {
++                    (Vec::new(), Word(0))
++                };
+                 for i in 0..count {
+                     let sc_obj_id = capdl_util_make_sc_obj(
+                         &mut spec_container,
+@@ -1367,6 +1388,32 @@ pub fn build_capdl_spec(
+                         budget,
+                         0,
+                     );
++                    if cores > 1 {
++                        let mut anchor = anchor_slots.clone();
++                        anchor.push(capdl_util_make_cte(
++                            TcbBoundSlot::SchedContext as u32,
++                            capdl_util_make_sc_cap(sc_obj_id),
++                        ));
++                        spec_container.add_root_object(CapDLNamedObject {
++                            name: format!("{}_pool_{}_{i}_anchor", pd.name, cap_map.slot).into(),
++                            object: Object::Tcb(object::Tcb {
++                                slots: anchor,
++                                extra: Box::new(object::TcbExtraInfo {
++                                    ipc_buffer_addr: anchor_ipc,
++                                    affinity: Word(i % cores),
++                                    prio: 0,
++                                    max_prio: 0,
++                                    resume: false,
++                                    fpu_disabled: true,
++                                    ip: Word(0),
++                                    sp: Word(0),
++                                    gprs: Vec::new(),
++                                    master_fault_ep: None,
++                                    domain: pd.domain,
++                                }),
++                            }),
++                        });
++                    }
+                     slots.push(capdl_util_make_cte(
+                         i as u32,
+                         capdl_util_make_sc_cap(sc_obj_id),
+diff --git a/tool/microkit/src/sdf/cspace.rs b/tool/microkit/src/sdf/cspace.rs
+index e6bfbcf..8b0b832 100644
+--- a/tool/microkit/src/sdf/cspace.rs
++++ b/tool/microkit/src/sdf/cspace.rs
+@@ -29,7 +29,7 @@ pub enum CapMapType {
+     AsidPool,
+     /// A CNode with `count` configured scheduling contexts, for threads created
+     /// at run time (gnu-sel4)
+-    SchedPool { count: u64, budget: u64, period: u64 },
++    SchedPool { count: u64, budget: u64, period: u64, cores: u64 },
+ }
+ 
+ #[derive(Debug, PartialEq, Eq)]
+@@ -156,10 +156,12 @@ impl CapMap {
+         xml_sdf: &SystemDescriptionFile,
+         node: &dyn SdfNode,
+     ) -> Result<CapMap, String> {
+-        check_attributes(xml_sdf, node, &["slot", "count", "budget", "period"])?;
++        check_attributes(xml_sdf, node, &["slot", "count", "budget", "period", "cores"])?;
+         let count: u64 = sdf_parse_required_attribute(xml_sdf, node, "count")?;
+         let budget: u64 = sdf_parse_attribute(xml_sdf, node, "budget")?.unwrap_or(BUDGET_DEFAULT);
+         let period: u64 = sdf_parse_attribute(xml_sdf, node, "period")?.unwrap_or(budget);
++        // cores="N": spread the contexts over N cores (an SMP kernel; the machine's core count)
++        let cores: u64 = sdf_parse_attribute(xml_sdf, node, "cores")?.unwrap_or(1);
+         if count == 0 || count > 4096 || budget > period {
+             return Err(value_error(
+                 xml_sdf,
+@@ -168,7 +170,7 @@ impl CapMap {
+             ));
+         }
+         Ok(CapMap {
+-            cap_type: CapMapType::SchedPool { count, budget, period },
++            cap_type: CapMapType::SchedPool { count, budget, period, cores },
+             pd: Rc::from(""),
+             slot: Self::slot_from_xml(xml_sdf, node)?,
+             text_pos: node.range().start,
+-- 
+2.55.0
+

@@ -56,6 +56,13 @@
 #define POSIX_SYS_VFORK 1002
 #define POSIX_SYS_CAP   1003
 #define POSIX_SYS_BATCH 1004
+/* fstatat of many names in one call (what ls -l, find and du do per directory): the shared buffer
+ * holds int64 results at 0 and one 256-byte slot per name from POSIX_STATAT_SLOTS_OFF (the name
+ * in, the stat out); a1 dirfd, a2 count, a3 flags (AT_SYMLINK_NOFOLLOW). Returns the count done. */
+#define POSIX_SYS_STATAT_MANY 1005
+#define POSIX_STATAT_MANY_MAX 2048
+#define POSIX_STATAT_SLOT 256
+#define POSIX_STATAT_SLOTS_OFF 16384
 #ifndef __ASSEMBLER__
 #ifdef __aarch64__
 struct posix_async_frame { uint64_t pc, sp, spsr, x[31]; };

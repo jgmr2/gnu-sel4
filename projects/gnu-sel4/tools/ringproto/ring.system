@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<system>
+    <memory_region name="ring" size="0x1000" />
+    <protection_domain name="client" priority="100" cpu="0">
+        <program_image path="client.elf" />
+        <map mr="ring" vaddr="0x2000000" perms="rw" setvar_vaddr="ring_vaddr" />
+    </protection_domain>
+    <protection_domain name="server" priority="200" cpu="1">
+        <program_image path="server.elf" />
+        <map mr="ring" vaddr="0x2000000" perms="rw" setvar_vaddr="ring_vaddr" />
+    </protection_domain>
+    <channel>
+        <end pd="client" id="0" />
+        <end pd="server" id="0" />
+    </channel>
+</system>

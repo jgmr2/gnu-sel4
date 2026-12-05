@@ -20,4 +20,9 @@
 projects/gnu-sel4/disk.img.*
 __pycache__/
 /.env
-projects/gnu-sel4/wasmkit/logs/
+
+# Personal and runtime files: the AI context index (tools/index_context.py regenerates it),
+# notes, and the wasm demo's usage logs (visitor data: never in git)
+/contexto.txt
+/contexto_indice.json
+/projects/gnu-sel4/wasmkit/logs/

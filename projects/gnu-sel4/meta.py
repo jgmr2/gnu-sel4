@@ -70,12 +70,15 @@ def add_region(sdf, pd, name, size, paddr, vaddr, cached):
 
 def server_cspace(sdf, extra="", smc=False):
     """System description with posix_server's own CSpace (<cspace> in modified Microkit)."""
+    # SMP_CORES=N (an smp-* MICROKIT_CONFIG): processes spread over N cores (microkit/0003)
+    n_cores = int(os.environ.get("SMP_CORES", "1"))
+    cores = f' cores="{n_cores}"' if n_cores > 1 else ''
     caps = [f'<cap_cnode slot="{SRV_ROOT_CNODE_SLOT}" pd="posix_server" />']
     caps += [f'<cap_untyped slot="{SRV_POOL_SLOT + i}" size="{size:#x}" />' for i, size in enumerate(SRV_POOL_SIZES)]
     caps += [f'<cap_asid_pool slot="{SRV_ASID_POOL_SLOT}" />',
              f'<cap_tcb slot="{SRV_TCB_SLOT}" pd="posix_server" />',
              f'<cap_endpoint slot="{SRV_EP_SLOT}" pd="posix_server" />',
-             f'<cap_sched_pool slot="{SRV_SCHED_POOL_SLOT}" count="{PROC_SLOTS}" />']
+             f'<cap_sched_pool slot="{SRV_SCHED_POOL_SLOT}" count="{PROC_SLOTS}"{cores} />']
     xml, n = re.subn(
         r'(<protection_domain name="posix_server"[^>]*)>',
         lambda m: m.group(1) + (' smc="true"' if smc else '') + ">\n        <cspace>" + "".join(caps) + "</cspace>" + extra,
