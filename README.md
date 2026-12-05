@@ -4,6 +4,35 @@ A Unix-like operating system built on the seL4 microkernel: GNU and POSIX progra
 natively on seL4, and a Linux VM runs next to them for Docker and anything else that needs
 Linux, integrated transparently (like WSL2). Work plan and status: [`TODO.md`](TODO.md).
 
+## Branches
+
+The four long-lived branches are a stack: each one contains the one before it.
+
+```
+main  ⊂  cloud  ⊂  desktop  ⊂  wasm
+```
+
+| Branch | What it is | Build | Details |
+|---|---|---|---|
+| `main` | The last release that was tested as a whole. Nothing is committed here directly. | `make` | [`docs/branch-main.md`](docs/branch-main.md) |
+| `cloud` | The integration base: the kernel-side components, posix_server, the runtime, security and performance, `molcajete`. Every change to shared code starts here. | `make PROFILE=cloud` | [`docs/branch-cloud.md`](docs/branch-cloud.md) |
+| `desktop` | `cloud` plus the Wayland desktop: compositor, taskbar and Start menu, files, settings, greeter, keyboard layouts. | `make PROFILE=desktop` | [`docs/branch-desktop.md`](docs/branch-desktop.md) |
+| `wasm` | `desktop` plus wasmkit: the same POSIX layer on Web Workers, in a browser page, no seL4 kernel and no emulator. | `projects/gnu-sel4/wasmkit/make.sh` | [`docs/branch-wasm.md`](docs/branch-wasm.md) |
+
+How work flows:
+
+1. A change to shared code (posix_server, the runtime, musl, the ports, the build, the tests)
+   is made on `cloud` and tested there.
+2. `cloud` is merged into `desktop`, and `desktop` into `wasm`, after each batch of changes
+   (`git checkout desktop && git merge cloud`, and so on). A branch's own code (the compositor, the
+   wasmkit page) is only ever changed on that branch, so these merges are rarely in conflict.
+3. When `cloud` passes the full test run, `main` is moved up to it (`git merge --ff-only cloud`).
+4. If a branch needs something in shared code, it makes the change on `cloud` first (or
+   cherry-picks it there), never only on itself: the shared parts must not drift.
+
+Each branch's own particulars (state, what is critical to repair, how to run it) are in its
+`docs/branch-<name>.md`; the same files are on every branch, and each is edited only on its own.
+
 ## Goal
 
 A system for everyday use on a real laptop (the target is a Dell Latitude 7390 2-in-1): a terminal with
