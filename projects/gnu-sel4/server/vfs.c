@@ -81,6 +81,7 @@ void ofile_release(int of)
     if (f->type == OF_EVENTFD) evfds[f->ino].used = false;
     if (f->type == OF_TIMERFD) { tfds[f->ino].used = false; timer_rearm(); }
     if (f->type == OF_SIGNALFD) sfds[f->ino].used = false;
+    if (f->type == OF_FB) fbdev_close(f);
     if (f->type == OF_TMPFILE || f->type == OF_TMPDIR) tmpfs_close(f->ino);
     int type = f->type;
     f->type = OF_FREE;
@@ -394,6 +395,8 @@ static int dev_type(const char *abs)
     if (!strcmp(abs, "/dev/root")) return OF_BLK;      /* the ext2 partition, raw */
     if (!strcmp(abs, "/dev/kmsg")) return OF_KMSG;     /* messages to the serial port */
     if (!strcmp(abs, "/dev/urandom") || !strcmp(abs, "/dev/random")) return OF_RANDOM;
+    if (!strcmp(abs, "/dev/fb0")) return OF_FB;
+    if (!strcmp(abs, "/dev/input/event0") || !strcmp(abs, "/dev/input/event1")) return OF_INPUT;
     return OF_FREE;
 }
 
@@ -531,6 +534,8 @@ static long do_open(long dirfd, uint32_t flags, uint32_t mode)
         if (t < 0) return t;
         ino = t;
         type = master ? OF_PTM : OF_TTY;
+    } else if (type == OF_INPUT) {
+        ino = (abs[16] == '1') ? 1 : 0;                 /* event0 = kbd, event1 = mouse */
     }
     int of = ofile_alloc(type);
     if (of < 0) {
@@ -606,6 +611,8 @@ static long do_read(long fd, size_t len, bool positional, uint64_t pos, uintptr_
         if (r > 0 && !positional) f->off += r;
         return r;
     }
+    case OF_FB:       return fbdev_read(f, len, positional ? pos : f->off, !positional);
+    case OF_INPUT:    return positional ? -ESPIPE : evdev_read(f, cur, len);
     case OF_EVENTFD: return evfd_read(f, len);
     case OF_TIMERFD: return tfd_read(f, len);
     case OF_SIGNALFD: return sfd_read(f, len);
@@ -710,7 +717,8 @@ static long do_write(long fd, size_t len, bool positional, uint64_t pos, uintptr
         if (r > 0 && !positional) f->off = off + r;
         return r;
     }
-    case OF_TIMERFD: case OF_SIGNALFD: case OF_EPOLL: return -EINVAL;
+    case OF_FB:      return fbdev_write(f, len, positional ? pos : f->off, !positional);
+    case OF_TIMERFD: case OF_SIGNALFD: case OF_EPOLL: case OF_INPUT: return -EINVAL;
     }
     if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     if (len > POSIX_BUF_SIZE) len = POSIX_BUF_SIZE;
@@ -828,7 +836,7 @@ static long do_fstat(long fd)
         return 0;
     }
     if (f->type == OF_TTY || f->type == OF_PTM || f->type == OF_NULL || f->type == OF_KMSG ||
-        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK) {
+        f->type == OF_RANDOM || f->type == OF_ZERO || f->type == OF_BLK || f->type == OF_FB || f->type == OF_INPUT) {
         int t = f->type;
         dev_stat(t == OF_TTY || t == OF_PTM || t == OF_ZERO || t == OF_BLK ? t : OF_NULL,
                  t == OF_TTY ? tty_rdev(f->ino) : 0);
@@ -1099,6 +1107,9 @@ static short fd_poll(int fd, short events, bool wait)
         break;
     case OF_TIMERFD:
         r = tfd_poll(f, in, wait);
+        break;
+    case OF_INPUT:
+        r = evdev_poll(f, wait ? cur : NULL, events);
         break;
     case OF_SIGNALFD:
         r = sfd_poll(f, in, wait);
@@ -1387,6 +1398,8 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
             if (n >= 0) microkit_mr_set(1, n);
             return n < 0 ? n : 0;
         }
+        if (f->type == OF_FB) return fbdev_ioctl(f, cur, a2, a3);
+        if (f->type == OF_INPUT) return evdev_ioctl(f, cur, a2, a3);
         return f->type == OF_TTY || f->type == OF_PTM ? tty_ioctl(f->ino, f->type == OF_PTM, a2, a3) : -ENOTTY;
     case __NR_dup:        return do_dup(a1, 0, false, false);
     case __NR_dup2:       return do_dup(a1, a2, true, false);
@@ -1395,6 +1408,7 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
     case __NR_fdatasync: {
         f = fd_get(a1);
         if (!f) return -EBADF;
+        if (f->type == OF_FB) { fbdev_flush(f); return 0; }
         return fs_call(FS_OP_SYNC, 0, 0, 0);
     }
     case __NR_sync:       fs_call(FS_OP_SYNC, 0, 0, 0); return 0;
@@ -1442,6 +1456,10 @@ long vfs_syscall(long nr, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_
         f = fd_get(a5);
         if (!f) return -EBADF;
         if (!(a4 & 1)) return -ENODEV;                 /* MAP_SHARED */
+        if (f->type == OF_FB) {
+            long id = fbdev_mmap_id(f);
+            return id < 0 ? id : mem_shm_map(cur->mem_slot, (int)id, a1, a2, a6, a3 & 2);
+        }
         if (f->type == OF_TMPFILE) return tmpfs_mmap(f->ino, cur->mem_slot, a1, a2, a6, a3 & 2);
         if (f->type != OF_SHM) return -ENODEV;
         return mem_shm_map(cur->mem_slot, f->ino, a1, a2, a6, a3 & 2);   /* PROT_WRITE */

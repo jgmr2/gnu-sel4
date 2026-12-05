@@ -44,6 +44,8 @@ tar  third_party/s6-2.15.1.0       https://skarnet.org/software/s6/s6-2.15.1.0.t
 tar  third_party/s6-rc-0.7.0.0     https://skarnet.org/software/s6-rc/s6-rc-0.7.0.0.tar.gz             bf5b8ce0da5a4ee70d642b818b61d9916a7a9b64a457595f388113e54a188688
 tar  third_party/sudo-1.9.17p2      https://www.sudo.ws/dist/sudo-1.9.17p2.tar.gz                      4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb
 tar  third_party/spleen            https://github.com/fcambus/spleen/releases/download/2.2.0/spleen-2.2.0.tar.gz  ec42925c6b56d2138c862b2f97147c872e472f674bf03423417d827a08d69a89  only=spleen-8x16.bdf,LICENSE
+tar  third_party/libffi-3.4.6      https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz  b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e
+tar  third_party/wayland-1.23.0    https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.23.0/downloads/wayland-1.23.0.tar.xz  05b3e1574d3e67626b5974f862f36b5b427c7ceeb965cb36a4e6c2d342e45ab2
 
 # The VM image: the base image that builds it, the Alpine packages (tools: what builds the
 # image; vm: what goes into it) and Docker's static binaries. Between the two marks, written by

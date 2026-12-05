@@ -81,7 +81,9 @@ enum { OF_FREE, OF_TTY, OF_NULL, OF_FILE, OF_DIR, OF_PIPE_R, OF_PIPE_W, OF_SOCKE
        OF_ZERO,                        /* /dev/zero */
        OF_BLK,                         /* /dev/root: the ext2 partition, raw (e2fsprogs) */
        OF_PTM,                         /* a pseudo-terminal's master side (/dev/ptmx); ino = tty */
-       OF_TMPDIR, OF_TMPFILE };        /* /ram in RAM (tmpfs.c) */
+       OF_TMPDIR, OF_TMPFILE,          /* /ram in RAM (tmpfs.c) */
+       OF_FB,                          /* /dev/fb0: framebuffer (fbdev.c) */
+       OF_INPUT };                     /* /dev/input/event0..1: evdev (fbdev.c) */
 
 /* Is the path under /ram? */
 static inline bool is_tmpfs(const char *abs)
@@ -201,6 +203,15 @@ long evfd_write(struct ofile *f, size_t len);
 long sfd_new(long ufd, uint64_t mask, long flags);
 long sfd_read(struct ofile *f, size_t len);
 bool sfd_signal(int pid, int sig);
+long fbdev_mmap_id(struct ofile *f);
+void fbdev_flush(struct ofile *f);
+void fbdev_close(struct ofile *f);
+long fbdev_read(struct ofile *f, size_t len, uint64_t off, bool update_off);
+long fbdev_write(struct ofile *f, size_t len, uint64_t off, bool update_off);
+long fbdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
+long evdev_read(struct ofile *f, struct proc *p, size_t len);
+short evdev_poll(struct ofile *f, struct proc *p, short events);
+long evdev_ioctl(struct ofile *f, struct proc *p, unsigned long req, uintptr_t arg);
 long fd_close(long fd);
 long fifo_open(uint32_t ino, uint32_t flags, const char *abs);
 long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3);

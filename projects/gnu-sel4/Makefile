@@ -54,7 +54,7 @@ $(BUILD_DIR)/Makefile: system.mk
 microkit-tool:
 	microkit/build-tool.sh
 
-export CONSOLE ?= serial
+export CONSOLE ?= $(if $(filter desktop,$(PROFILE)),graphical,serial)
 SERIAL_OPTS ?= -serial mon:stdio
 
 run:

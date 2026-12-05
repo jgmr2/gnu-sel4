@@ -187,6 +187,7 @@ extern uintptr_t client_buf;        /* its shared buffer (in its slot's window) 
 #define FS_CH        21             /* SERVER_FS_CHANNEL_ID in meta.py */
 #define NET_CH       23             /* SERVER_NET_CHANNEL_ID in meta.py (to netstack) */
 #define NET_LEASE_CH 24             /* SERVER_LEASE_CHANNEL_ID: netstack obtained/renewed the DHCP lease */
+#define FBCON_CH     25             /* SERVER_FBCON_CHANNEL_ID: fbcon input / VT switch */
 #define PROC_INDEX(p) ((int)((p) - procs))
 /* A set of processes waiting for something: bit = process index */
 typedef unsigned __int128 waitmask_t;    /* NPROC bits */
@@ -329,6 +330,7 @@ void futex_cancel(struct proc *p);
 #define NTTY 17
 void tty_init(void);
 void tty_notified(unsigned ch);
+void fbdev_notified(unsigned ch);
 long tty_open(const char *abs, uint32_t flags, bool *master);   /* -> tty index or -errno */
 void tty_close(int tty, bool master);
 int  tty_pts_number(const char *abs);       /* "/dev/pts/<n>" -> n, or -1 */

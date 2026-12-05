@@ -49,12 +49,19 @@ ifdef TRACE
 SERVER_FLAGS += -DTRACE_COMM='"$(TRACE)"' $(if $(TRACE_CONSOLE),-DTRACE_CONSOLE)
 endif
 
+PROFILE ?= dev
+# Console: serial (UART COM1) or graphical (screen + PS/2 keyboard and mouse: console/fbcon.c).
+# PROFILE=desktop is graphical by default (meta.py has the same choice)
+CONSOLE ?= $(if $(filter desktop,$(PROFILE)),graphical,serial)
+export CONSOLE
+
 ifeq ($(ARCH),aarch64)
 include $(POSIX)/system-arm.mk
 else
 IMAGES := serial_driver.elf serial_virt_tx.elf serial_virt_rx.elf $(BLK_ELFS) \
 	  $(ETH_ELF) network_virt_rx.elf network_virt_tx.elf timer_driver.elf \
-	  fs_ext2.elf posix_server.elf netstack.elf netstack_copy.elf timer_ticker.elf
+	  fs_ext2.elf posix_server.elf netstack.elf netstack_copy.elf timer_ticker.elf \
+	  $(if $(filter graphical,$(CONSOLE)),fbcon.elf)
 $(IMAGES): libsddf_util_debug.a
 
 timer_driver.o: $(POSIX)/timer/hpet_timer.c
@@ -76,8 +83,18 @@ syscall_names.h: $(MUSL_SRC)/arch/x86_64/bits/syscall.h.in
 	  sed -n 's/^#define __NR_\([a-z0-9_]*\)[[:space:]]*\([0-9]*\)$$/  [\2] = "\1",/p' $<; \
 	  echo '};'; } > $@
 
+# --- graphical console: screen + PS/2 keyboard as the sDDF "serial driver" (console/) ---
+SPLEEN := $(TP)/spleen/spleen-8x16.bdf
+font_spleen.h: $(SPLEEN) $(POSIX)/tools/bdf2c.py
+	python3 $(POSIX)/tools/bdf2c.py $< $@
+console_%.o: $(POSIX)/console/%.c $(POSIX)/console/term.h $(POSIX)/console/keymap.h font_spleen.h
+	$(CC) $(CFLAGS) $(FBCON_FLAGS) -I$(POSIX)/include -I. -c $< -o $@
+FBCON_OBJS := console_fbcon.o console_term.o console_keymap.o
+fbcon.elf: $(FBCON_OBJS)
+	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+
 # --- POSIX server: dispatch + processes + terminal + VFS ---
-SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_loop vfs_unix clock mem procfs cred perf memcpy futex tmpfs cap text_cache
+SERVER_SRCS := microkit_main posix_server log proc tty vfs vfs_pipe vfs_evfd vfs_net vfs_loop vfs_unix clock mem procfs cred perf memcpy futex tmpfs cap text_cache fbdev
 SERVER_DEPS := $(wildcard $(POSIX)/server/*.h) $(wildcard $(POSIX)/include/sel4posix/*.h) \
 	       syscall_nr.h syscall_names.h
 server_%.o: $(POSIX)/server/%.c $(SERVER_DEPS)
@@ -154,14 +171,16 @@ netstack_copy.elf: network_copy.elf
 network_copy.elf: libsddf_util_debug.a
 
 # --- programs from apps/<name>/*.c -> bin/<name> ---
-PROFILE ?= dev
 SBIN_APPS = init poweroff $(E2FS_PROGS)
 SBIN_LINKS := reboot:poweroff halt:poweroff fsck.ext2:e2fsck mkfs.ext2:mke2fs
 SETUID_APPS := passwd sudo
+DESKTOP_APPS := compositor wlterm wldemo wltest fbtest
 ifeq ($(PROFILE),cloud)
 APPS := init poweroff mount netcfg login passwd mol man
-else
+else ifeq ($(PROFILE),desktop)
 APPS := $(notdir $(wildcard $(POSIX)/apps/*))
+else
+APPS := $(filter-out $(DESKTOP_APPS),$(notdir $(wildcard $(POSIX)/apps/*)))
 endif
 BINS := $(addprefix bin/,$(APPS))
 .SECONDEXPANSION:
@@ -310,6 +329,7 @@ LINKS := sh:dash zsh:dash docker:mol podman:mol ssh:dropbearmulti dbclient:dropb
 TERMINFO :=
 else
 DATA_TREES := $(POSIX)/rootfs/etc/s6-rc:/etc/s6-rc $(POSIX)/rootfs/usr/share/man:/usr/share/man \
+	      $(if $(filter desktop,$(PROFILE)),$(POSIX)/rootfs/usr/share/wayland:/usr/share/wayland) \
 	      zsh/inst/usr/share/zsh:/usr/share/zsh vim/runtime-min:/usr/share/vim/vim92 curl/ssl:/etc/ssl/certs \
 	      $(SYSROOT)/include:/usr/include $(SYSROOT)/lib:/usr/lib \
 	      licenses:/usr/share/licenses
@@ -319,14 +339,39 @@ LINKS := sh:dash vi:vim chpasswd:passwd docker:mol podman:mol \
 TERMINFO := x/xterm x/xterm-256color x/xterm-color v/vt100 v/vt102 v/vt220 l/linux s/screen s/screen-256color d/dumb a/ansi
 endif
 
+# --- desktop: libwayland, the compositor and its clients (PROFILE=desktop) ---
+WAYLAND_TP := $(if $(wildcard /work/third_party/libffi-3.4.6),/work/third_party,$(TP))
+$(SYSROOT)/lib/libffi.a: $(SYSROOT_READY) $(POSIX)/ports/wayland/build-libffi.sh
+	$(POSIX)/ports/wayland/build-libffi.sh $(WAYLAND_TP)/libffi-3.4.6 libffi $(SYSROOT)
+$(SYSROOT)/lib/libwayland-server.a: $(SYSROOT)/lib/libffi.a $(POSIX)/ports/wayland/build-wayland.sh
+	$(POSIX)/ports/wayland/build-wayland.sh $(WAYLAND_TP)/wayland-1.23.0 wayland $(SYSROOT)
+bin/wltest: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wltest/wltest.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wltest/wltest.c -lxdg-shell -lwayland-server -lwayland-client -lffi
+bin/compositor: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(wildcard $(POSIX)/apps/compositor/*.c)
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I. -I$(SYSROOT)/include -o $@ $(wildcard $(POSIX)/apps/compositor/*.c) -lxdg-shell -lwayland-server -lffi
+bin/wldemo: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a $(POSIX)/apps/wldemo/wldemo.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wldemo/wldemo.c -lxdg-shell -lwayland-client -lffi
+bin/wlterm: $(SYSROOT_READY) $(SYSROOT)/lib/libwayland-server.a font_spleen.h $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c
+	mkdir -p bin
+	$(SEL4CC) -O2 -g -Wall -I. -I$(POSIX)/console -I$(SYSROOT)/include -o $@ $(POSIX)/apps/wlterm/wlterm.c $(POSIX)/console/term.c $(POSIX)/console/keymap.c -lxdg-shell -lwayland-client -lffi
 # --- system description + sDDF configuration patched into each ELF ---
 ifneq ($(ARCH),aarch64)
-$(SYSTEM_FILE): $(POSIX)/meta.py $(IMAGES)
+# Switching consoles (make CONSOLE=serial|graphical) regenerates the system description
+console.$(CONSOLE):
+	rm -f console.* && touch $@
+$(SYSTEM_FILE): $(POSIX)/meta.py $(IMAGES) console.$(CONSOLE)
 	PYTHONPATH=$(SDDF)/tools/meta:$$PYTHONPATH python3 $(POSIX)/meta.py --sddf $(SDDF) \
 		--board $(MICROKIT_BOARD) --output . --sdf $@
 	sed -i -E 's|(<memory_region name="netstack_heap" size="0x[0-9a-f]+") />|\1 page_size="0x200000" />|' $@
-	$(OBJCOPY) --update-section .device_resources=serial_driver_device_resources.data serial_driver.elf
-	$(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data serial_driver.elf
+	if [ "$(CONSOLE)" = serial ]; then \
+	  $(OBJCOPY) --update-section .device_resources=serial_driver_device_resources.data serial_driver.elf && \
+	  $(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data serial_driver.elf; \
+	else \
+	  $(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data fbcon.elf; \
+	fi
 	$(OBJCOPY) --update-section .serial_virt_rx_config=serial_virt_rx.data serial_virt_rx.elf
 	$(OBJCOPY) --update-section .serial_virt_tx_config=serial_virt_tx.data serial_virt_tx.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_posix_server.data posix_server.elf
