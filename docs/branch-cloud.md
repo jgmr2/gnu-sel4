@@ -1,16 +1,16 @@
 # Branch `cloud`
 
-**What it is.** The integration base. It holds everything the other branches share: the
-protection domains (fs_ext2, the console, the network stack, the VMM), posix_server and its VFS,
-the runtime and musl, the ports, the build and the tests, plus what this branch added to `main`:
-the cloud profile (`PROFILE=cloud`: a 9 MiB `cloud.img`, a read-only root), native containers
-(`molcajete`, `/bin/mol`, with `docker` and `podman` aliases, on capabilities and jails), and the
-performance work B1–B6 (shared `MAP_SHARED` on tmpfs, the syscall batching ring, a loopback TCP
-fast path, thread and `.text` caches, write coalescing, the read-only vDSO page).
+**What it is.** The integration base: posix_server and its VFS, fs_ext2, the network stack, the
+runtime and musl, the ports, the build and the tests, plus the cloud profile (`PROFILE=cloud`: a
+release kernel, a read-only root, `cloud.img` and a Compute Engine image), native containers
+(`molcajete`, `/bin/mol`) and the performance work (B1–B6, the batched calls, the lookup and
+stat cache). It has no Linux VM, no fbcon and no desktop: they were removed on 2026-12-04
+(c7474ae) and live on `main` and `desktop`.
 
-**Build and test.** `make PROFILE=cloud`; `make test` (47 tests passed at the last run, on a
-machine with VT-x; `make LINUX_VM=no` for machines without it). Benchmarks: `tools/bench`,
-one source for GNU/seL4 and Linux; the README has the numbers.
+**Build and test.** `../../dev.sh make` (with `./dev.sh build` once), `make test` (47 tests,
+~25 s, on any machine with KVM), `PROFILE=cloud` for the cloud image. Benchmarks:
+`tools/bench/bench.py`, one source for GNU/seL4 and Linux in the same VM; the README has the
+numbers. CI runs the build from scratch and `make test` on every push.
 
 **Why work here.** A security fix, a faster path or a POSIX feature made on `cloud` reaches the
 desktop and the browser build by a merge. The reverse does not hold: a fix made only on `wasm`
@@ -18,26 +18,24 @@ stays there. If a branch needs a change in shared code, make it here.
 
 ## Critical to repair
 
-1. **It is slower than Linux where posix_server's IPC is paid per operation.** `posix_spawn`
-   2.4x, `pthread` 1.75x, `fsync` writes 1.26x, loopback `sendfile` 2.5x (`TODO.md`, Cloud &
-   Performance Roadmap). The wins are real but come from skipping the call (vDSO, batching).
-   The structural answer is items 10 and 11: rings, and a split, restartable server.
-2. **posix_server is one big trusted component.** A bug in any of processes, files, network or
+1. **One CPU.** The default build uses one core and posix_server is a single thread that serves
+   almost every call. Measure 4 vCPUs against Linux before more single-call tuning (`TODO.md`, Now 4).
+2. **Slower than Linux wherever a call reaches posix_server**: `fstat` 5.2×, disk write +
+   `fsync` 5×, `ls -l` 10×, disk read 2.7× (README table, same VM, debug kernel). The batched
+   calls amortize the IPC, but no unmodified program uses them yet.
+3. **Benchmarks are one configuration**: debug kernel, a laptop without CPU pinning, no real
+   workload. Fix that before quoting a number outside the project (`TODO.md`, Now 3).
+4. **posix_server is one big trusted component.** A bug in any of processes, files, network or
    the tty takes the system down, and the jails (`CAP_OP_JAIL`) have no network or process
-   namespaces yet (item 12). Do not call the containers a security boundary before item 12.
-3. **Reliability that is known and open** (`TODO.md`, item 2): about one boot in 12, a SIGABRT of
-   `s6rc-oneshot-runner`; reports of `/tmp` access problems on an older disk (check its mode,
-   1777 root); the disk reading 0 bytes on GitHub's AMD runners, so CI builds but cannot run the
-   whole test run (it needs a self-hosted runner with VT-x).
-4. **No measure of POSIX conformance.** Run the Open POSIX Test Suite for a number per area
-   before claiming compatibility.
-5. **`molcajete` is M1–M2.** No OCI pull, no overlay rootfs, no per-container memory limits or
-   virtual networking (M3+). Its images are native ones.
-6. **Benchmarks are one QEMU configuration.** Repeat them (different host, KVM on and off)
-   before quoting them outside the project.
-7. **`make test` is the gate for everything above it.** The desktop and wasmkit have no
-   tests in it (see their branches); a change here can break them without any test saying so.
-   Until they have tests, merge `cloud` up and look at them by hand.
+   namespaces yet. Do not call the containers a security boundary.
+5. **The cloud image is not ready for a public network**: it ships the development account
+   files and SSH accepts passwords (`TODO.md`, Now 1).
+6. **CI's test step may fail without failing the run** (GitHub's AMD runners have read the disk
+   as 0 bytes); the build must pass. Make it required once that is understood.
+7. **No measure of POSIX conformance.** Run the Open POSIX Test Suite before claiming
+   compatibility.
+8. **`molcajete` is M1–M2**: native images only; no OCI pull, overlay root, limits or virtual
+   networking.
 
 ## Rules
 
