@@ -19,6 +19,7 @@ image (`docker compose`, see README.md) carries them already fetched.
 | `third_party/screen-5.0.2` | https://ftp.gnu.org/gnu/screen/ | 5.0.2 |
 | `third_party/e2fsprogs-1.47.4` | https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/ | 1.47.4 |
 | `third_party/procps-ng-4.0.7` | https://sourceforge.net/projects/procps-ng/ | 4.0.7 |
+| `third_party/llvm-project-18.1.8` | https://github.com/llvm/llvm-project/releases (llvm, clang, lld and the runtimes only) | 18.1.8 |
 | `third_party/mbedtls-3.6.7` | https://github.com/Mbed-TLS/mbedtls/releases | 3.6.7 (LTS) |
 | `third_party/curl-8.22.0` | https://curl.se/download/ | 8.22.0 |
 | `third_party/cacert/cacert.pem` | https://curl.se/ca/cacert.pem | Mozilla certificates from 2026-09-25 |

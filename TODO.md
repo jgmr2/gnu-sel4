@@ -80,13 +80,16 @@ Baseline comparison (`make test` / QEMU vs. Alpine Linux `docker run --cpus=1`, 
   - [x] **Nivel 3 — Native Capsicum / `unveil` / `reserve` / jails (`POSIX_SYS_CAP = 1003`, `server/cap.c`, `include/sel4posix/cap.h`)**
   - [x] **Nivel 4 — Zero-user-copy `sendfile` (`__NR_sendfile` from `fs_cache`/`tmpfs` to `net_buf`)**
   - [x] **Molcajete M1–M2 (`apps/mol/mol.c`, `docker`/`podman` aliases, `/bin/man`)**: `init`, `run`, `ps`, `exec`, `stop`, `rm`, `images`, `CAP_OP_JAIL`
-  - [x] **Fase B1 — Shared `MAP_SHARED` on `tmpfs` (`/ram`)**: `mem_map_kframe` + `tmpfs_mmap` → **`17.10 ms` (`701.6 MB/s`)**, **1.52x faster than Alpine Linux** (`25.96 ms`)
-  - [x] **Fase B2 — Syscall Batching Ring (`POSIX_SYS_BATCH = 1004`, `include/sel4posix/batch.h`)**: up to 128 calls in `8 KiB` shared buffer → **`6.99 ms` (`0.07 µs/call`)** for 100k syscalls (**9.9x faster than Alpine Linux** `68.98 ms`, **95x faster** than 1x1 IPC); **47/47 tests passing**
+  - [x] **Fase B1 — Shared `MAP_SHARED` on `tmpfs` (`/ram`)**: `mem_map_kframe` + `tmpfs_mmap` → **`17.10 ms` (`701.6 MB/s`)**
+  - [x] **Fase B2 — Syscall Batching Ring (`POSIX_SYS_BATCH = 1004`, `include/sel4posix/batch.h`)**: up to 128 calls in `8 KiB` shared buffer → **`6.99 ms` (`0.07 µs/call`)** for 100k syscalls (95x faster than one IPC per call); **47/47 tests passing**
   - [x] **Fase B3 — Loopback TCP Shared-Memory Fast-Path (`server/vfs_loop.c`)**: in-server `128 KiB` ring buffer for `127.x.x.x` `SOCK_STREAM` bypassing lwIP/sDDF → `tcp_sendfile_4m` **`3.67 ms` (`1089.4 MB/s`)** (up from `13.91 ms` / `287.5 MB/s` in B1, **47/47 tests passing**)
   - [x] **Fase B4a — Thread Slot & Buffer Cache (`server/mem.c`)**: retain per-thread `THREAD_BUF_BASE` + `THREAD_IPCBUF` mappings across `pthread_create`/`join` → `pthread_50_seq` **`3.26 ms` (`0.07 ms/thread`)** (3.5x faster vs `0.25 ms/thread`, **47/47 tests passing**)
   - [x] **Fase B4b — Shared `.text` Cache (`server/text_cache.c`)**: read-only `.text` frame sharing + entry pre-mapping for repeated binaries → `spawn_20x` **`20.99 ms` (`1.05 ms/spawn`)** (down from `28.17 ms` / `1.41 ms/spawn`, **47/47 tests passing**)
   - [x] **Fase B5 — Write-Coalescing Tuning (`fs/ext2/fs_ext2.c`)**: raised `DIRTY_MAX` (`1280` → `1792` blocks, `7 MiB`) alongside `FS_OP_WRITE_REF` single-copy + `1 MiB` `BLK_REQ_WRITE` coalescing (`39.47 ms` / `405.3 MB/s`: still **1.26x slower** than Alpine Linux's `31.41 ms`; **47/47 tests passing**)
-  - [x] **Fase B6 — Read-Only `vDSO` Shared Page (`PROC_VDSO = 0x30101000UL`, `include/sel4posix/vdso.h`)**: per-process `seL4_CanRead` page synced on `fork`/`exec`/`vfork`/`cred`/`setpgid`/`setsid` → `getuid` 100k calls **`0.66 ms` (`0.01 µs/call`)** (**104x faster than Alpine Linux** `68.98 ms`, **1038x faster** than 1x1 IPC, **47/47 tests passing**)
+  - [x] **Fase B6 — Read-Only `vDSO` Shared Page (`PROC_VDSO = 0x30101000UL`, `include/sel4posix/vdso.h`)**: per-process `seL4_CanRead` page synced on `fork`/`exec`/`vfork`/`cred`/`setpgid`/`setsid` → `getuid` 100k calls **`0.66 ms` (`0.01 µs/call`)** (1038x faster than one IPC per call, **47/47 tests passing**)
+- The "faster than Alpine Linux" figures once quoted here compared against Linux in Docker with a
+  different compiler and are withdrawn; the honest comparison (release kernel, clang on both
+  sides, pinned vCPU) is in the README: only the vDSO beats Linux, IPC-bound calls are 1.4–11x slower.
 - **Pending (Closing Remaining Gaps vs. Linux):**
   - [ ] **Where Linux still wins (measured, December 2026)**: `posix_spawn` 1.05 ms against 0.43 ms
         (2.4x slower), disk write + `fsync` 39.5 ms against 31.4 ms (1.26x slower), `pthread`

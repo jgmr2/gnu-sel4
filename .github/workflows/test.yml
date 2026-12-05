@@ -1,13 +1,11 @@
-# Builds GNU/seL4 and runs its test suite on every push and pull request.
+# Builds GNU/seL4 and runs its test suite on every push and pull request, on GitHub's runners.
 #
-# GitHub's runners are virtual machines: they give QEMU KVM, but not VT-x for a guest of its own
-# (and many are AMD), which the Linux VM inside seL4 needs. So this job builds the system without
-# the VM (make LINUX_VM=no: a kernel without VT-x, no VMM; the VM's two tests are skipped) in the
-# development image and runs make test. The image is built here, from this commit's Dockerfile and
-# deps.lock, with the cache docker-image.yml fills: pulling jgmr2/gnu-sel4-dev:latest raced with
-# that workflow when a commit changed the image (the old one lacked a new dependency).
-# The full make test, with the VM, needs a machine with VT-x: the "full" job, by hand
-# (Actions > Test > Run workflow), on a self-hosted runner labelled "vtx".
+# novm: the x86_64 build in the development image (Dockerfile, target full: deps.lock's exact
+# sources in /deps), then make test under QEMU+KVM. Without the native compiler (NATIVE_LLVM=0:
+# clang + lld for the guest alone would take most of the two hours), and without the Linux VM
+# (LINUX_VM=no, for the branches that still have it: GitHub's runners give KVM but not VT-x for
+# a guest of its own).
+# arm: the ARM64 build onto a brand-new disk and its smoke test under QEMU (TCG).
 #
 # SPDX-License-Identifier: BSD-2-Clause
 name: Test
@@ -16,11 +14,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      full:
-        description: "Also run the full make test (with the Linux VM) on the self-hosted runner labelled vtx"
-        type: boolean
-        default: false
 
 jobs:
   novm:
@@ -29,7 +22,7 @@ jobs:
     env:
       IMAGE: gnu-sel4-dev:ci
       # Inside the container (as root, so the checkout's owner does not matter)
-      IN: docker run --rm --user root -v ${{ github.workspace }}:/work -w /work/projects/gnu-sel4 -e BUILD_DIR=/work/projects/gnu-sel4/build-ci -e LINUX_VM=no
+      IN: docker run --rm --user root -v ${{ github.workspace }}:/work -w /work/projects/gnu-sel4 -e BUILD_DIR=/work/projects/gnu-sel4/build-ci -e LINUX_VM=no -e NATIVE_LLVM=0
     steps:
       - uses: actions/checkout@v4
       - name: KVM for QEMU
@@ -48,15 +41,22 @@ jobs:
           load: true
           tags: gnu-sel4-dev:ci
           cache-from: type=gha
-      - name: Build (make LINUX_VM=no)
+          cache-to: type=gha,mode=max
+      - name: Build (make NATIVE_LLVM=0)
         run: $IN "$IMAGE" make
-      - name: Test (make test LINUX_VM=no NO_NET=1)
-        # Allowed to fail for now: on GitHub's AMD runners the virtio disk reads as 0 bytes
-        # (TODO.md, item 2); the build above must still pass
+      - name: Test (make test NO_NET=1)
+        # Allowed to fail for now: on GitHub's AMD runners the virtio disk has read as 0 bytes
+        # (TODO.md); the build above must still pass. The result goes to the run's summary
         continue-on-error: true
-        run: $IN --device /dev/kvm "$IMAGE" make test NO_NET=1
+        shell: bash
+        run: |
+          set +e
+          $IN --device /dev/kvm "$IMAGE" make test NO_NET=1 2>&1 | tee test.log
+          rc=${PIPESTATUS[0]}
+          { echo '```'; grep -E '^(PASS|FAIL)' test.log | tail -5; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
       - name: Serial log
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-serial-log
@@ -94,21 +94,3 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"; tail -1 smoke.jsonl >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
           tail -1 smoke.jsonl | grep -qE '"ok": ?true'
 
-  full:
-    if: github.event_name == 'workflow_dispatch' && inputs.full
-    runs-on: [self-hosted, vtx]
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - name: Fetch the dependencies
-        run: ./fetch-deps.sh
-      - name: The VM image
-        working-directory: projects/gnu-sel4
-        run: make vm-rootfs
-      - name: Build and test
-        working-directory: projects/gnu-sel4
-        run: |
-          docker run --rm --user root -v "$PWD/../..":/work -w /work/projects/gnu-sel4 \
-              -e BUILD_DIR=/work/projects/gnu-sel4/build-ci-full jgmr2/gnu-sel4-dev:latest make
-          docker run --rm --user root --device /dev/kvm -v "$PWD/../..":/work -w /work/projects/gnu-sel4 \
-              -e BUILD_DIR=/work/projects/gnu-sel4/build-ci-full jgmr2/gnu-sel4-dev:latest make test

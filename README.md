@@ -43,7 +43,7 @@ was given.
 
 The path there, in order: robustness (version control, tests, a service supervisor, clean
 shutdown, fsck) → native cloud & containers (`PROFILE=cloud`, `molcajete`, Capsicum/jail
-isolation) → **surpassing Linux in I/O, shared memory and batched syscalls** → the desktop →
+isolation) → **closing the gap with Linux in I/O, shared memory and syscalls** → the desktop →
 deeper integration with the Linux VM → real hardware. Hardware comes last on purpose: first the
 system has to be worth booting.
 
@@ -54,18 +54,30 @@ GNU/seL4 includes a minimal cloud profile (`make PROFILE=cloud`, producing a `9.
 `podman` aliases) for running isolated native containers using seL4 capabilities and per-container
 jails (`POSIX_SYS_CAP` / `CAP_OP_JAIL`) without needing a Linux kernel.
 
-Measured in headless QEMU vs. Alpine Linux (`docker run --cpus=1`):
+Measured on the `cloud` base with the release kernel, both sides built with clang, the same
+binary set, one vCPU pinned, a fresh disk, median of 7 runs (`tools/bench/bench.py`; method and
+full tables in the `cloud` branch README and [`docs/roadmap.md`](docs/roadmap.md)). Times in ms,
+lower is better:
 
-| Benchmark | Alpine Linux | GNU/seL4 (Current) | Status |
-|---|---:|---:|---|
-| 100k `getuid` (`vDSO` `PROC_VDSO`) | `68.98 ms` (`0.69 µs/call`) | **`0.66 ms` (`0.01 µs/call`)** | **104x faster than Linux** |
-| 100k syscalls (`POSIX_SYS_BATCH`) | `68.98 ms` (`0.69 µs/call`) | **`7.37 ms` (`0.07 µs/call`)** | **9.4x faster than Linux** |
-| Sequential disk read (`16 MiB`) | `6.42 ms` (`2491.6 MB/s`) | **`5.37 ms` (`2978.6 MB/s`)** | **1.20x faster than Linux** |
-| `tmpfs` `MAP_SHARED` (`12 MiB`) | `25.96 ms` (`462.2 MB/s`) | **`17.10 ms` (`701.6 MB/s`)** | **1.52x faster than Linux** |
-| `tcp_sendfile` loopback (`4 MiB`) | `1.46 ms` (`2733.3 MB/s`) | **`3.67 ms` (`1089.4 MB/s`)** | Fase B3 shared-mem loopback (3.8x faster vs B1) |
-| `posix_spawn` (`20x /bin/true`) | `8.56 ms` (`0.43 ms/spawn`) | **`20.99 ms` (`1.05 ms/spawn`)** | Fase B4b shared `.text` cache |
-| `pthread` create/join | `0.04 ms/thread` | **`0.07 ms/thread` (seq)** | Fase B4a thread buffer cache (3.5x faster) |
-| Disk write + `fsync` (`16 MiB`) | `31.41 ms` (`509.5 MB/s`) | `39.47 ms` (`405.3 MB/s`) | Fase B5 (`DIRTY_MAX` 7 MiB + `FS_OP_WRITE_REF`) |
+| Benchmark | Linux | GNU/seL4 |
+|---|---:|---:|
+| 100k `getuid` (served from the vDSO page) | 70.6 | **0.78** |
+| 100k `fstat` (one IPC each) | 83.7 | 517.6 |
+| 100k `fstat` batched (`POSIX_SYS_BATCH`) | — | 35.1 |
+| `pthread` create/join | 7.7 | 11.3 |
+| `posix_spawn` | 2.1 | 4.7 |
+| Disk write + `fsync` (16 MiB) | 8.0 | 53.6 |
+| Disk read (16 MiB) | 1.7 | 5.5 |
+| `tmpfs` `MAP_SHARED` | 10.4 | 14.5 |
+| `ls` of 2000 files | 4.4 | 50.3 |
+| TCP `sendfile` loopback | 1.3 | 2.8 |
+| HTTP, 5000 keep-alive requests | 70.4 | 195.0 |
+| HTTP, 500 connections | 29.0 | 47.6 |
+| Pure arithmetic (no syscalls) | 108.1 | 142.3 |
+
+Only calls answered without IPC (the vDSO) beat Linux; everything that crosses to
+`posix_server` is 1.4x to 11x slower. Earlier "faster than Linux" figures came from comparing
+against a Linux inside Docker with a different compiler and are withdrawn.
 
 ## Philosophy
 

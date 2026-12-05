@@ -20,6 +20,14 @@ struct posix_batch_ent {
 static inline long sel4_batch_flush(struct posix_batch_ent *ents, int n) {
     return syscall(POSIX_SYS_BATCH, (long)ents, (long)n, 0, 0, 0, 0);
 }
+
+/* fstatat(dirfd, name, st, flags) for count names packed NUL-separated: one IPC instead of count.
+ * res[i] is 0 or -errno; returns the number done (< 0: not supported, fall back to fstatat) */
+struct stat;
+static inline long sel4_fstatat_many(int dirfd, const char *names, long count, int flags,
+                                     struct stat *st, long *res) {
+    return syscall(POSIX_SYS_STATAT_MANY, (long)dirfd, (long)names, count, (long)flags, (long)st, (long)res);
+}
 #endif
 #endif
 

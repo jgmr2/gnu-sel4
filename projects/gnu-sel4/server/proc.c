@@ -573,6 +573,7 @@ static long sys_vfork(uintptr_t sp, uintptr_t entry, uintptr_t tls)
     if (start_thread(c->slot, &ctx)) {
         cur->vfork_wait = 0;
         c->vfork_parent = 0;
+        proc_vdso_sync(cur);            /* the parent's vDSO back (vfork cleared it) */
         slot_halt(c->slot);
         mem_thread_free(c->slot, cur->mem_slot);
         slot_owner[c->slot] = NULL;
