@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -300,6 +301,93 @@ static double t_tcp(int port)
     return t;
 }
 
+/* A real workload: an HTTP/1.1 server process on loopback answering a 1 KiB page, and a client
+ * sending requests. conns connections with per_conn requests each: one connection and many
+ * requests is keep-alive; many connections with one request each pays accept/close every time */
+static const char http_req[] = "GET /index.html HTTP/1.1\r\nHost: bench\r\nConnection: keep-alive\r\n\r\n";
+static int io_n(int fd, char *b, size_t n, int wr)
+{
+    for (size_t g = 0; g < n;) {
+        ssize_t k = wr ? write(fd, b + g, n - g) : read(fd, b + g, n - g);
+        if (k <= 0) return -1;
+        g += k;
+    }
+    return 0;
+}
+static double t_http(int port, int conns, int per_conn)
+{
+    static char resp[2048], req[sizeof http_req];
+    int hl = snprintf(resp, sizeof resp, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1024\r\n\r\n");
+    memset(resp + hl, 'x', 1024);
+    size_t rlen = hl + 1024, qlen = sizeof http_req - 1;
+    int srv = socket(AF_INET, SOCK_STREAM, 0), yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    if (bind(srv, (struct sockaddr *)&a, sizeof a) || listen(srv, 64)) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        for (int c = 0; c < conns; c++) {
+            int acc = accept(srv, NULL, NULL);
+            if (acc < 0) _exit(1);
+            setsockopt(acc, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+            for (int i = 0; i < per_conn; i++)
+                if (io_n(acc, req, qlen, 0) || io_n(acc, resp, rlen, 1)) _exit(2);
+            close(acc);
+        }
+        _exit(0);
+    }
+    close(srv);
+    static char got[2048];
+    double t0 = now_ms();
+    int bad = 0;
+    for (int c = 0; c < conns && !bad; c++) {
+        int cli = socket(AF_INET, SOCK_STREAM, 0);
+        if (connect(cli, (struct sockaddr *)&a, sizeof a)) { bad = 1; break; }
+        setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+        for (int i = 0; i < per_conn && !bad; i++)
+            bad = io_n(cli, (char *)http_req, qlen, 1) || io_n(cli, got, rlen, 0) || got[rlen - 1] != 'x';
+        close(cli);
+    }
+    int st = 0;
+    if (bad) kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    double t = now_ms() - t0;
+    return bad || !WIFEXITED(st) || WEXITSTATUS(st) ? -1 : t;
+}
+
+/* Scaling: n processes at once, each with the same work; on n cores the time should stay what one
+ * takes alone. cpu: arithmetic only (no calls); fstat: 20000 system calls each */
+static volatile unsigned long par_sink;
+static double t_par(int n, int calls)
+{
+    char p[256];
+    path(p, sizeof p, ramdir, "bench_par");
+    int fd = open(p, O_CREAT | O_RDWR, 0644);
+    double t0 = now_ms();
+    for (int i = 0; i < n; i++) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            struct stat st;
+            unsigned long x = 88172645463325252UL + i;
+            if (calls)
+                for (int k = 0; k < 20000; k++) fstat(fd, &st);
+            else
+                for (long k = 0; k < 60000000; k++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
+            par_sink = x;
+            _exit(0);
+        }
+        if (pid < 0) return -1;
+    }
+    int st, bad = 0;
+    for (int i = 0; i < n; i++)
+        if (wait(&st) < 0 || !WIFEXITED(st) || WEXITSTATUS(st)) bad = 1;
+    double t = now_ms() - t0;
+    close(fd);
+    unlink(p);
+    return bad ? -1 : t;
+}
+
 static void out(const char *name, int rep, double ms)
 {
     printf("BENCH %s %d %.3f\n", name, rep, ms);
@@ -312,6 +400,10 @@ int main(int argc, char **argv)
     if (argc > 2) diskdir = argv[2];
     int reps = argc > 3 ? atoi(argv[3]) : 5;
     if (argc > 4) truebin = argv[4];
+    int par = argc > 5 ? atoi(argv[5]) : 1;     /* the number of CPUs, for the scaling tests */
+    char pc[32], pf[32];
+    snprintf(pc, sizeof pc, "par_cpu_x%d", par);
+    snprintf(pf, sizeof pf, "par_fstat_x%d", par);
     for (int r = 0; r < reps; r++) {
         double rd;
         out("getuid_100k", r, t_getuid());
@@ -330,6 +422,14 @@ int main(int argc, char **argv)
         out("ls_2000_many", r, t_ls(1));
 #endif
         out("tcp_sendfile_4m", r, t_tcp(19100 + r));
+        out("http_keepalive_5000", r, t_http(19200 + r, 1, 5000));
+        out("http_conns_500", r, t_http(19300 + r, 500, 1));
+        out("par_cpu_x1", r, t_par(1, 0));
+        out("par_fstat_x1", r, t_par(1, 1));
+        if (par > 1) {
+            out(pc, r, t_par(par, 0));
+            out(pf, r, t_par(par, 1));
+        }
     }
     printf("BENCH-END\n");
     return 0;

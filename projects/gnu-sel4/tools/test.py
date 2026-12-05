@@ -92,6 +92,9 @@ def main():
     if a.script:
         shutil.copy(a.script, SCRIPT)
         cmds.append("write %s /etc/test.script" % rel(SCRIPT))
+    for pair in os.environ.get("TEST_FILES", "").split():   # TEST_FILES="host:/guest ...": files onto the copy
+        host, guest = pair.split(":", 1)
+        cmds.append("write %s %s" % (rel(os.path.abspath(host)), guest))
     with open(CMDS, "w") as f:
         f.write("\n".join(cmds) + "\n")
     r = subprocess.run(debugfs + ["-w", "-f", rel(CMDS), "%s?offset=1048576" % rel(COPY)],
@@ -123,6 +126,8 @@ def main():
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,addr=0x4.0"]
     if os.environ.get("QEMU_SMP"):                   # QEMU_SMP=2: more cores (an smp-* MICROKIT_CONFIG build)
         qemu += ["-smp", os.environ["QEMU_SMP"]]
+    if os.environ.get("QEMU_PIN"):                   # QEMU_PIN=2: QEMU on that host CPU only (benchmarks)
+        qemu = ["taskset", "-c", os.environ["QEMU_PIN"]] + qemu
     p = subprocess.Popen(qemu, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     os.set_blocking(p.stdout.fileno(), False)
     end, results, buf, t0, done = None, [], b"", time.time(), None   # done: when the end was seen
