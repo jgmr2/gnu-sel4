@@ -341,6 +341,24 @@ tests read them with jq. A test reports one JSON summary line: {"test":...,"ok":
    - [x] Phase 4: a native terminal (`wlterm`, reusing `console/term.c`, `console/keymap.c`, and
          `font_spleen.h`; `pty_master_read` `O_NONBLOCK` fixed so `zsh` prompt renders cleanly;
          `testall` 7/7 passes on ARM64; `/etc/zlogin` auto-starts `compositor --term`)
+   - [x] Phase 4b (December 2026, branch `desktop`): a Windows-like desktop on the same
+         compositor: a taskbar with the Start menu (search by typing), the windows, the keyboard
+         layout and the clock; windows with minimize, maximize and close that move, resize and
+         snap to the edges; an i3-style tiling mode (Super+T); Alt+Tab, Super+Space for the
+         layout, Super+E/I/Enter. A small toolkit (`desktop/ui.c`, `gfx.c`, `theme.c`) and three
+         programs on it: `files` (a file manager), `settings` (light/dark, accent, wallpaper,
+         keyboard layouts, windows, about) and `greeter` (the login from boot); keyboard layouts
+         switchable at run time (`console/layouts.c`). `PROFILE=desktop` puts it on `cloud`'s base
+   - [ ] Phase 4c, tests and a release account: nothing of 4b is in `make test` (it was checked by
+         hand and with screenshots through the VNC page, `web.sh`); a test that starts the
+         compositor, moves the pointer, opens each program and compares a screenshot (QEMU's
+         screendump) is the first thing to add. The test account (`x`, password `holamundo`,
+         `desktop/accounts/`) is merged into every desktop image: it must be a development option
+         (`DESKTOP_TEST_USER=1`), never in an image that is published
+   - [ ] Phase 4d, the weak spots: the compositor draws the whole frame when anything changes
+         (the wallpaper copy and the windows, no damage rectangles; CPU only), no screen lock, no
+         clipboard, one fixed resolution, no accessibility (keyboard-only use of the Start menu
+         works, nothing else is announced to anyone)
    - [ ] Phase 5: VM windows, Qubes/WSLg-style. A headless compositor inside the VM (weston or
          sway headless, Xwayland for X11 programs) speaks the full protocol with the applications;
          only a simple protocol crosses into native (window created, size, title, pixels of the
