@@ -136,7 +136,7 @@ if (region.fbcon_ipc && region.fb && !params.has('text')) {
     canvas.addEventListener('wheel', e => { input('wheel'); e.preventDefault(); push(1, 2, 8, e.deltaY < 0 ? 1 : -1); push(1, 0, 0, 0); send(); }, { passive: false });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 }
-const procs = [];
+const procs = [], info = [];                         // the workers of the processes, and what each runs
 window.wasmkit = { memory };                         // for inspection from the console
 track('boot', { pds: sys.pds.length, mib: end >> 20, ms: Math.round(performance.now() - t0) });
 say(`wasmkit: ${sys.pds.length} protection domains, ${(end >> 20)} MiB of shared memory, loaded in ${Math.round(performance.now() - t0)} ms\n`);
@@ -148,11 +148,21 @@ sys.pds.forEach((p, i) => {
         else if (m.type === 'spawn') {
             if (debug) say(`wasmkit: slot ${m.slot}: a ${m.bytes.length}-byte module, ${m.argc} arguments\n`);
             track('spawn', { slot: m.slot, bytes: m.bytes.length, argc: m.argc });
+            info[m.slot] = { bytes: m.bytes, args: m.args, argc: m.argc, envc: m.envc };
             procs[m.slot]?.terminate();
             const pw = procs[m.slot] = new Worker('proc.js');
             pw.onerror = e => { track('proc-error', { slot: m.slot, msg: e.message }); say(`wasmkit: process in slot ${m.slot}: ${e.message}\n`); };
             pw.onmessage = ({ data: c }) => say(`wasmkit: process in slot ${m.slot}: ${c.text}\n`);
             pw.postMessage({ ...m, sys: memory, server: i, procBufs: region.proc_bufs.addr, debug });
+        } else if (m.type === 'fork') {
+            const parent = info[m.parent];
+            track('fork', { slot: m.slot, parent: m.parent });
+            info[m.slot] = parent;
+            procs[m.slot]?.terminate();
+            const pw = procs[m.slot] = new Worker('proc.js');
+            pw.onerror = e => { track('proc-error', { slot: m.slot, msg: e.message }); say(`wasmkit: process in slot ${m.slot}: ${e.message}\n`); };
+            pw.onmessage = ({ data: c }) => { track('proc-crash', { slot: m.slot, text: String(c.text).slice(0, 300) }); say(`wasmkit: process in slot ${m.slot}: ${c.text}\n`); };
+            pw.postMessage({ ...parent, memory: m.memory, slot: m.slot, fork: { buf: m.buf }, sys: memory, server: i, procBufs: region.proc_bufs.addr, debug });
         } else if (m.type === 'end') {
             track('end', { slot: m.slot });
             if (debug) say(`wasmkit: slot ${m.slot}: ended\n`);

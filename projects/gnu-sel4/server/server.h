@@ -244,6 +244,7 @@ void slot_suspend(int s);                      /* stopped (SIGSTOP) until slot_r
 void slot_resume(int s);
 void slot_halt(int s);                         /* it runs no more: exit */
 #ifdef __wasm__
+extern uintptr_t wasm_fork_buf;                /* fork's asyncify buffer in the parent's memory (mem_wasm.c) */
 long mem_wasm_exec(int s, long ino, uint64_t size, const char *args, size_t args_len, uint32_t argc, uint32_t envc);
 #endif
 uintptr_t proc_win(int s, uintptr_t vaddr);    /* the shared buffer of slot s (contiguous) */

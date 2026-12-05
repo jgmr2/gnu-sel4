@@ -36,3 +36,8 @@ static inline int wasm_memory_ensure(uintptr_t end)
     uintptr_t have = __builtin_wasm_memory_size(0) * 65536;
     return end <= have || __builtin_wasm_memory_grow(0, (end - have + 65535) / 65536) != (uintptr_t)-1;
 }
+
+/* fork (TODO item 24, experiment 2): the page unwinds this process's stack into the buffer
+ * (binaryen's asyncify, applied to the program's module), copies its memory for the child and
+ * rewinds both: wk_fork returns the child's pid here and 0 in the child's copy (or -errno) */
+__attribute__((import_module("env"), import_name("wk_fork"))) int wk_fork(void *asyncify_buf, unsigned size);

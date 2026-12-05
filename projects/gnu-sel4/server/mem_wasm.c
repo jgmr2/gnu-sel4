@@ -23,6 +23,7 @@ IMPORT(wk_proc_exec) long wk_proc_exec(int s, const void *mod, uint32_t len, uin
 IMPORT(wk_proc_end) void wk_proc_end(int s);
 IMPORT(wk_proc_write) int wk_proc_write(int s, uint32_t v, const void *src, uint32_t n);   /* src NULL: zeros */
 IMPORT(wk_proc_read) int wk_proc_read(int s, uint32_t v, void *dst, uint32_t n);
+IMPORT(wk_proc_fork) int wk_proc_fork(int child, int parent, uint32_t asyncify_buf);
 IMPORT(wk_proc_size) uint32_t wk_proc_size(int s);
 
 uintptr_t proc_bufs;                     /* setvar: PROC_SLOTS x POSIX_BUF_SIZE */
@@ -66,7 +67,10 @@ bool mem_buf_ensure(int s, uintptr_t buf_base, size_t len) { (void)s; (void)buf_
 bool mem_ensure(int s, uintptr_t vaddr, size_t len) { return vaddr + len <= wk_proc_size(s); }
 void mem_free_range(int s, uintptr_t vaddr, size_t len) { (void)s; (void)vaddr; (void)len; }
 void mem_free_all(int s) { wk_proc_end(s); }
-bool mem_fork(int cs, int ps) { (void)cs; (void)ps; return false; }
+uintptr_t wasm_fork_buf;
+/* The child's memory is a copy of the parent's, made in the server's worker, and the page starts
+ * it from the stack the parent saved in the buffer (proc.js) */
+bool mem_fork(int cs, int ps) { return wk_proc_fork(cs, ps, (uint32_t)wasm_fork_buf); }
 bool mem_fault(int s, uintptr_t addr) { (void)s; (void)addr; return false; }
 void mem_sync_code(int s, uintptr_t v) { (void)s; (void)v; }
 uint32_t mem_slot_pages(int s) { return wk_proc_size(s) / 4096; }

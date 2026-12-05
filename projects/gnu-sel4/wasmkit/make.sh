@@ -10,6 +10,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 IMAGE=${WASM_IMAGE:-gnu-sel4-dev-llvm:local}
 mkdir -p "$ROOT/projects/gnu-sel4/build-wasm"
-exec docker run --rm -i -u "$(id -u):$(id -g)" -v "$ROOT":/work -w /work/projects/gnu-sel4 \
+docker run --rm -i -u "$(id -u):$(id -g)" -v "$ROOT":/work -w /work/projects/gnu-sel4 \
     -e HOME=/tmp -e GEN=/work/projects/gnu-sel4/build -e DEPS=/deps \
     "$IMAGE" sh wasmkit/build.sh /work/projects/gnu-sel4/build-wasm/kit "$@"
+"$(dirname "$0")/post-fork.sh"

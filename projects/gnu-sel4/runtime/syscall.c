@@ -84,6 +84,10 @@ static uintptr_t brk_cur = PROC_HEAP_BASE, mmap_cur = PROC_MMAP_BASE;
 static long my_pid;
 static __thread long __rt_tid;
 #ifdef __wasm__
+/* no shared vDSO page in the browser port: its magic never matches and the calls go to the server */
+static struct posix_vdso wasm_no_vdso;
+#undef PROC_VDSO
+#define PROC_VDSO ((uintptr_t)&wasm_no_vdso)
 static inline uintptr_t rt_buf(void) { return PROC_BUF_BASE; }   /* one thread: the one buffer */
 #endif
 #undef PROC_BUF_BASE
@@ -1042,6 +1046,32 @@ static _Noreturn void fork_child_entry(void)
     longjmp(fork_ctx, 1);
 }
 
+#ifdef __wasm__
+/* the shadow stack's pointer is a global of the module: the page reads it when it unwinds the
+ * stack, and sets it in the child's instance */
+__attribute__((export_name("wk_get_sp"))) unsigned wk_get_sp(void)
+{
+    unsigned sp;
+    __asm__ volatile("global.get __stack_pointer\nlocal.set %0" : "=r"(sp));
+    return sp;
+}
+__attribute__((export_name("wk_set_sp"))) void wk_set_sp(unsigned sp)
+{
+    __asm__ volatile("local.get %0\nglobal.set __stack_pointer" :: "r"(sp));
+}
+
+#define ASYNC_SIZE 65536
+static __attribute__((aligned(16))) char async_buf[ASYNC_SIZE];
+
+/* The stack's saved frames go in async_buf (the page does the rest); in the child the call
+ * returns 0 as well, from a copy of this memory */
+static __attribute__((noinline)) long sys_fork(void)
+{
+    long r = wk_fork(async_buf, ASYNC_SIZE);
+    if (r == 0) my_pid = 0;                 /* child: ask for the pid again */
+    return r;
+}
+#else
 static __attribute__((noinline)) long sys_fork(void)
 {
     if (setjmp(fork_ctx)) {
@@ -1052,6 +1082,7 @@ static __attribute__((noinline)) long sys_fork(void)
     long r = server_call(SYS_fork, brk_cur, mmap_cur, sp, (long)fork_child_entry, get_fs_base(), 0);
     return r;
 }
+#endif
 
 /* execve(): path, argv and envp are packed into the buffer:
  *   [path\0 ... up to POSIX_BUF_PATH2] [argc:u32][envc:u32][argv strings\0...][envp strings\0...] */

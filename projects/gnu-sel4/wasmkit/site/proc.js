@@ -10,7 +10,7 @@ const NR = { read: 0, write: 1, pread64: 17, pwrite64: 18, readv: 19, writev: 20
              readlink: 89, readlinkat: 267, getcwd: 79, execve: 59, exit: 60, exit_group: 231, recvfrom: 45, sendto: 44 };
 const RETRY = -0x7000n;
 
-onmessage = async ({ data: { sys, memory, bytes, slot, server, procBufs, args, argc, envc, debug } }) => {
+onmessage = async ({ data: { sys, memory, bytes, slot, server, procBufs, args, argc, envc, debug, fork } }) => {
     const trace = debug ? t => postMessage({ type: 'log', text: t }) : () => {};
     const sv = PD0 + server * PD_SIZE, me = PROCS + slot * 256, stage = procBufs + slot * BUF_SIZE;
     const i32 = new Int32Array(sys.buffer), mr = new BigInt64Array(sys.buffer, me + 16, 16);
@@ -50,8 +50,24 @@ onmessage = async ({ data: { sys, memory, bytes, slot, server, procBufs, args, a
         if (r !== RETRY) new Uint8Array(memory.buffer).set(sysU8.subarray(stage, stage + outLen(N, Number(r))), BUF);
         return r;
     };
+    // fork (runtime/syscall.c, wasm.h): asyncify unwinds the process's stack into the runtime's buffer,
+    // the server copies the memory for a child (mem_fork) and both rewind: the call returns the
+    // child's pid (or -errno) in the parent and 0 in the child's copy
+    let inst, forkBuf = 0, forkRet = 0n;
+    const SYS_FORK = 57n;
+    const wk_fork = (buf, size) => {
+        if (inst.exports.asyncify_get_state() === 2) {              // rewinding: the call returns
+            inst.exports.asyncify_stop_rewind();
+            return Number(forkRet);
+        }
+        const dv = new DataView(memory.buffer);
+        dv.setUint32(buf, buf + 12, true); dv.setUint32(buf + 4, buf + size, true);   // asyncify's data: cursor, end
+        forkBuf = buf;
+        inst.exports.asyncify_start_unwind(buf);
+        return 0;
+    };
     const env = {
-        memory,
+        memory, wk_fork,
         wk_ipc: p => { call(new BigInt64Array(memory.buffer, p, 7)); },        // the runtime (runtime/wasm.h)
         wk_call: (...a) => call(a),                                           // wasmkit/hello.c, no libc
         wk_wait() { trace(`wait from ${wake0}`); const w = Atomics.wait(i32, WAKE, wake0); trace(`woken: ${w}, wake ${Atomics.load(i32, WAKE)}`); },
@@ -75,7 +91,22 @@ onmessage = async ({ data: { sys, memory, bytes, slot, server, procBufs, args, a
     };
     try {
         const { instance } = await WebAssembly.instantiate(bytes, { env });
-        instance.exports._start();
+        inst = instance;
+        const x = instance.exports;
+        if (fork) {                                                 // a child: its stack from the buffer, its call returns 0
+            x.wk_set_sp(new DataView(memory.buffer).getUint32(fork.buf + 8, true));
+            forkRet = 0n;
+            x.asyncify_start_rewind(fork.buf);
+        }
+        x._start();
+        while (x.asyncify_get_state && x.asyncify_get_state() === 1) {   // unwound for a fork
+            x.asyncify_stop_unwind();
+            new DataView(memory.buffer).setUint32(forkBuf + 8, x.wk_get_sp(), true);   // for the child
+            const regs = new BigInt64Array(7); regs[0] = SYS_FORK; regs[1] = BigInt(forkBuf);
+            forkRet = call(regs);
+            x.asyncify_start_rewind(forkBuf);
+            x._start();
+        }
     } catch (e) {                                  // a trap, or a module it cannot load: to the page
         postMessage({ type: 'crash', text: `${e}\n${e.stack || ''}` });
     }

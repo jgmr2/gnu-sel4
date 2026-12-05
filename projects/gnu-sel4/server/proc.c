@@ -437,14 +437,15 @@ static long sys_execve(void)
 static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintptr_t entry, uintptr_t fs_base)
 {
 #ifdef __wasm__
-    (void)brk_cur; (void)mmap_cur; (void)sp; (void)entry; (void)fs_base;
-    return -ENOSYS;                      /* the browser port: TODO item 24, experiment 2 */
+    (void)mmap_cur; (void)sp; (void)entry; (void)fs_base;
+    wasm_fork_buf = brk_cur;             /* the runtime's asyncify buffer: the page's child resumes from it */
 #else
     if (brk_cur < PROC_HEAP_BASE || brk_cur > PROC_HEAP_BASE + PROC_HEAP_SIZE ||
         mmap_cur < PROC_MMAP_BASE || mmap_cur > PROC_MMAP_BASE + PROC_MMAP_SIZE ||
         sp < PROC_STACK_BASE + 0x4000 || sp > PROC_STACK_BASE + PROC_STACK_SIZE ||
         entry < PROC_IMG_BASE || entry >= cur->img_end)
         return -EINVAL;
+#endif
     if (cur->uid != 0) {                                 /* RLIMIT_NPROC: its user's processes */
         uint64_t n = 0;
         for (int i = 0; i < NPROC; i++) n += procs[i].state == P_RUN && procs[i].uid == cur->uid;
@@ -488,6 +489,7 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
     proc_apply_nice(c);                 /* the slot may come from a process with another nice */
     proc_vdso_sync(c);
 
+#ifndef __wasm__
     /* The child starts at entry (which longjmps to the fork point) with a
      * temporary stack inside the copied memory */
     seL4_UserContext ctx;
@@ -497,8 +499,8 @@ static long sys_fork(uintptr_t brk_cur, uintptr_t mmap_cur, uintptr_t sp, uintpt
         proc_exit(c, SIGKILL);
         return -EAGAIN;
     }
-    return c->pid;
 #endif
+    return c->pid;                      /* wasm: mem_fork has started the child already */
 }
 
 /* ------------------------------------------------------------------ */

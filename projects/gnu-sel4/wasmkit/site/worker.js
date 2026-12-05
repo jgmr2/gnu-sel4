@@ -21,6 +21,17 @@ onmessage = async ({ data: { memory, wasm, id, setvars } }) => {
                           args: sysU8().slice(args, args + argsLen), argc, envc });
             return 0;
         },
+        // fork: the child's memory is a copy of the parent's, whole, and the page starts its worker
+        // from the stack the parent saved in the buffer (asyncify; proc.js)
+        wk_proc_fork(child, parent, buf) {
+            const pm = procs[parent];
+            if (!pm) return 0;
+            const m = new WebAssembly.Memory({ initial: pm.buffer.byteLength / 65536, maximum: 16384, shared: true });
+            new Uint8Array(m.buffer).set(new Uint8Array(pm.buffer));
+            procs[child] = m;
+            postMessage({ type: 'fork', slot: child, parent, memory: m, buf });
+            return 1;
+        },
         wk_proc_end(s) {
             if (!procs[s]) return;
             procs[s] = undefined;
