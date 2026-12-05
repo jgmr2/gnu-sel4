@@ -183,11 +183,22 @@ static long server_call(long n, int64_t a1, int64_t a2, int64_t a3, int64_t a4, 
 {
     for (;;) {
         seL4_Word m0 = (seL4_Word)n, m1 = (seL4_Word)a1, m2 = (seL4_Word)a2, m3 = (seL4_Word)a3;
+#ifdef __wasm__
         mr_set(4, a4);
         mr_set(5, a5);
         mr_set(6, a6);
         seL4_CallWithMRs(BASE_ENDPOINT_CAP + POSIX_CHANNEL, seL4_MessageInfo_new(0, 0, 0, POSIX_NUM_MRS),
                          &m0, &m1, &m2, &m3);
+#else
+        /* Four words fit seL4's IPC fastpath (x86-64: 4 message registers): a call with no 4th..6th
+         * argument sends 4 and the server reads those as 0; a reply with no signals and no direct
+         * data comes back with 4, and those two are 0 here (the IPC buffer would hold stale words) */
+        seL4_Word len = (a4 | a5 | a6) ? POSIX_NUM_MRS : 4;
+        if (len > 4) { mr_set(4, a4); mr_set(5, a5); mr_set(6, a6); }
+        seL4_MessageInfo_t info = seL4_CallWithMRs(BASE_ENDPOINT_CAP + POSIX_CHANNEL,
+                                                   seL4_MessageInfo_new(0, 0, 0, len), &m0, &m1, &m2, &m3);
+        if (seL4_MessageInfo_get_length(info) <= POSIX_MR_DIRECT) { mr_set(POSIX_MR_DIRECT, 0); mr_set(POSIX_MR_SIGNALS, 0); }
+#endif
         mr_set(0, m0); mr_set(1, m1); mr_set(2, m2); mr_set(3, m3);
         long r = (long)m0;
         sig_pending |= mr_get(POSIX_MR_SIGNALS);

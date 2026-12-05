@@ -215,6 +215,12 @@ static const uint64_t load_exp[3] = { 1884, 2014, 2037 };        /* 2048 * e^(-5
 
 void procfs_load_tick(void)
 {
+    /* Runs after every call: the TSC first (no IPC), the timer driver at most once a second
+     * (asking it on every call doubled the cost of a system call) */
+    static uint64_t next_tsc;
+    uint64_t c = clock_rdtsc();
+    if (clock_tsc_hz && c < next_tsc) return;
+    next_tsc = c + clock_tsc_hz;
     uint64_t now = timer_now_ns();
     if (now < load_next_ns) return;
     int total, maxpid, run = count_running(&total, &maxpid);

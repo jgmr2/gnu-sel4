@@ -160,7 +160,6 @@ static long sys_batch(int64_t count)
 
 microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
 {
-    (void)msginfo;
     long r;
     cur = proc_by_slot((int)ch);                 /* the slot's badge (mem.c) */
     if (!cur) {
@@ -191,7 +190,15 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     reply_direct = false;
     long n = microkit_mr_get(0);
     int64_t a1 = microkit_mr_get(1), a2 = microkit_mr_get(2), a3 = microkit_mr_get(3);
-    int64_t a4 = microkit_mr_get(4), a5 = microkit_mr_get(5), a6 = microkit_mr_get(6);
+    int64_t a4 = 0, a5 = 0, a6 = 0;               /* a short message (the fastpath's 4 words): 0 */
+#ifdef __wasm__
+    (void)msginfo;
+    if (1) {
+#else
+    if (seL4_MessageInfo_get_length(msginfo) > 4) {
+#endif
+        a4 = microkit_mr_get(4); a5 = microkit_mr_get(5); a6 = microkit_mr_get(6);
+    }
 
     /* Calls that fill the shared buffer with up to a3 bytes: the pages past its first 64 KiB are
      * made when one first needs them (mem.c) */
@@ -239,7 +246,8 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
         microkit_mr_set(POSIX_MR_SIGNALS, cur->state == P_RUN ? cur->sig_pending : 0);
         cur->sig_pending = 0;
     }
-    return microkit_msginfo_new(0, POSIX_NUM_MRS);
+    /* 4 words when the last two are 0: the reply takes the kernel's fastpath too */
+    return microkit_msginfo_new(0, microkit_mr_get(POSIX_MR_DIRECT) || microkit_mr_get(POSIX_MR_SIGNALS) ? POSIX_NUM_MRS : 4);
 }
 
 /* Process faults. With VT-x, libmicrokit never replies to a fault (it assumes it

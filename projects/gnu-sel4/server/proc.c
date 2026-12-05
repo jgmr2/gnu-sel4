@@ -286,7 +286,7 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
             if (p->vfork_parent) {
                 struct proc *vp = proc_by_pid(p->vfork_parent);
                 p->vfork_parent = 0;
-                if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
+                if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_vdso_sync(vp); proc_wake(vp); }
             }
             proc_exit(p, SIGKILL);
             return -ENOMEM;
@@ -295,7 +295,7 @@ static long load_program(struct proc *p, const char *path, const char *args, uin
         p->buf_vaddr = PROC_BUF_BASE;
         struct proc *vp = proc_by_pid(p->vfork_parent);
         p->vfork_parent = 0;
-        if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_wake(vp); }
+        if (vp && vp->vfork_wait == p->pid) { vp->vfork_wait = 0; vp->vfork_done = p->pid; proc_vdso_sync(vp); proc_wake(vp); }
     }
     int slot = p->slot;
     mem_free_all(slot);
@@ -575,6 +575,7 @@ static long sys_vfork(uintptr_t sp, uintptr_t entry, uintptr_t tls)
     if (start_thread(c->slot, &ctx)) {
         cur->vfork_wait = 0;
         c->vfork_parent = 0;
+        proc_vdso_sync(cur);            /* the parent's vDSO back (vfork cleared it) */
         slot_halt(c->slot);
         mem_thread_free(c->slot, cur->mem_slot);
         slot_owner[c->slot] = NULL;
