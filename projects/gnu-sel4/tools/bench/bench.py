@@ -44,14 +44,17 @@ def sel4():
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
         f.write("cat > /ram/bench.c <<'XEOF'\n%sXEOF\n" % open(os.path.join(HERE, "bench.c")).read())
         f.write("cat > /ram/true.c <<'XEOF'\n%sXEOF\n" % open(os.path.join(HERE, "true.c")).read())
+        src = open(os.path.join(HERE, "bench.c"), "rb").read()
+        f.write("[ $(wc -c < /ram/bench.c) = %d ] || echo BENCH-ERROR bench.c-size-$(wc -c < /ram/bench.c)\n" % len(src))
+        f.write("touch /tmp/.bench-rw && rm /tmp/.bench-rw || echo BENCH-ERROR tmp-not-writable\n")
         f.write("cc -O2 /ram/true.c -o /ram/true && cc -O2 -DSEL4_BATCH /ram/bench.c -o /ram/bench -lpthread"
                 " && /ram/bench /ram /tmp %d /ram/true\n" % REPS)
     try:
-        r = subprocess.run([os.path.join(PROJ, "tools", "test.py"), "--script", f.name, "--timeout", "900"],
+        r = subprocess.run([os.path.join(PROJ, "tools", "test.py"), "--script", f.name, "--timeout", "120"],
                            capture_output=True, text=True)
     finally:
         os.remove(f.name)
-    if "BENCH-END" not in r.stdout:
+    if "BENCH-END" not in r.stdout or "BENCH-ERROR" in r.stdout:
         sys.exit("GNU/seL4 run did not finish:\n" + r.stdout[-3000:] + r.stderr[-2000:])
     return parse(r.stdout)
 
@@ -102,7 +105,7 @@ def linux():
         mods = os.path.join(root, "usr", "lib", "modules")
         os.makedirs(mods)
         shutil.copytree(os.path.join(lv, "lib", "modules", kver), os.path.join(mods, kver),
-                        symlinks=True, ignore=shutil.ignore_patterns("vmlinuz", "*.bin", "*.alias"))
+                        symlinks=True, ignore=shutil.ignore_patterns("vmlinuz"))   # kmod reads modules.dep.bin
         with open(os.path.join(root, "init"), "w") as f:
             f.write(INIT % REPS)
         os.chmod(os.path.join(root, "init"), 0o755)
@@ -123,7 +126,7 @@ def linux():
                               "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none"],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         out, t0 = b"", time.time()
-        while time.time() - t0 < 240 and b"BENCH-END" not in out and q.poll() is None:
+        while time.time() - t0 < 60 and b"BENCH-END" not in out and q.poll() is None:
             if select.select([q.stdout], [], [], 1)[0]: out += os.read(q.stdout.fileno(), 65536)
         q.kill()
         text = out.decode(errors="replace")
@@ -134,7 +137,25 @@ def linux():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def preflight():
+    """A clean environment, checked in a second, before minutes of measuring"""
+    q = subprocess.run(["pgrep", "-x", "qemu-system-x86_64"], capture_output=True, text=True).stdout.split()
+    if q:
+        sys.exit("preflight: another QEMU is running (pid %s): it takes CPU and holds disk.img" % " ".join(q))
+    if WHAT in ("both", "sel4"):
+        import struct
+        with open(os.path.join(PROJ, "disk.img"), "rb") as f:
+            f.seek((1 << 20) + 1024)                  # partition 1 at 1 MiB, its superblock
+            sb = f.read(1024)
+        magic, state = struct.unpack_from("<HH", sb, 56)
+        if magic != 0xEF53 or state & 2:
+            sys.exit("preflight: disk.img's file system has errors (state %d): run e2fsck on it first" % state)
+        if not state & 1:
+            print("preflight: disk.img was not cleanly unmounted (the guest checks its copy at boot)", file=sys.stderr)
+
+
 def main():
+    preflight()
     res = {}
     if WHAT in ("both", "sel4"): res["sel4"] = sel4()
     if WHAT in ("both", "linux"): res["linux"] = linux()
