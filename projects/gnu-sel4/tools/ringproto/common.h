@@ -7,6 +7,7 @@ struct ring {
     volatile uint64_t awake; char p3[56];      /* 0: asleep (the initial state), notify it */
     volatile uint64_t spin_cyc;                /* how long it spins after the last request */
     volatile uint64_t wakes;
+    volatile uint64_t notify_back;             /* same core: notify the client when done */
 };
 static inline uint64_t tsc(void) { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
 static inline void cpu_relax(void) { __asm__ volatile("pause"); }

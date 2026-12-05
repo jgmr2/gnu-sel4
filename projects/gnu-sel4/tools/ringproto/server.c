@@ -14,7 +14,10 @@ static void serve(void)
         } while (tsc() - last < r->spin_cyc);
         r->awake = 0;
         mfence();
-        if (r->req == r->resp) return;          /* nothing came in: sleep (Microkit waits) */
+        if (r->req == r->resp) {                /* nothing came in: sleep (Microkit waits) */
+            if (r->notify_back) microkit_notify(0);
+            return;
+        }
         r->awake = 1;                           /* something did: keep serving */
     }
 }

@@ -55,3 +55,8 @@ slower than Linux in every test; the README's table compared against Linux in Do
   happen anyway, asynchronous calls, and a dedicated spinning core only under sustained load, chosen
   by a control-plane "master" (never on the data path). Desktop idea: the master and system services
   on efficiency cores, the rings of heavy processes on performance cores.
+- Burst mode, no dedicated core (MODE=burst-same / burst-other tools/ringproto/run.sh): K requests
+  queued at once and one wake-up per burst. Same core: 12,943 cycles per request at K=1, 3,321 at 4,
+  880 at 16, 206 at 64 (below Linux's syscall from K~8). Server on another core that sleeps between
+  bursts: 46,806 / 11,529 / 2,829 / 696 (the cross-core wake-up). It pays only when calls queue up:
+  many processes at once, or calls that need no immediate answer (asynchronous).
