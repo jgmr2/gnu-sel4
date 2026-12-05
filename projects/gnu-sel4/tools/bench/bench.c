@@ -110,6 +110,28 @@ static double t_batch(void)
     }
     return now_ms() - t0;
 }
+
+/* 100k fstat in batches of 16: what a real call costs when calls queue up (docs/roadmap.md) */
+static double t_batch_fstat(void)
+{
+    static struct posix_batch_ent e[16];
+    static struct stat st[16];
+    char p[256];
+    path(p, sizeof p, ramdir, "bench_bfstat");
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    double t0 = now_ms();
+    for (int b = 0; b < 100000 / 16; b++) {
+        for (int i = 0; i < 16; i++) {
+            memset(&e[i], 0, sizeof e[i]);
+            e[i].nr = SYS_fstat; e[i].a1 = fd; e[i].a2 = (int64_t)(uintptr_t)&st[i];
+        }
+        if (sel4_batch_flush(e, 16) != 16 || e[15].ret != 0) { close(fd); unlink(p); return -1; }
+    }
+    double t = now_ms() - t0;
+    close(fd);
+    unlink(p);
+    return t;
+}
 #endif
 
 static void *noop(void *a) { return a; }
@@ -250,6 +272,7 @@ int main(int argc, char **argv)
         out("fstat_100k", r, t_fstat());
 #ifdef HAVE_BATCH
         out("batch_100k", r, t_batch());
+        out("batch_fstat_100k", r, t_batch_fstat());
 #endif
         out("pthread_200", r, t_pthread());
         out("spawn_20", r, t_spawn());

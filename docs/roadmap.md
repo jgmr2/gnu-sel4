@@ -60,3 +60,9 @@ slower than Linux in every test; the README's table compared against Linux in Do
   880 at 16, 206 at 64 (below Linux's syscall from K~8). Server on another core that sleeps between
   bursts: 46,806 / 11,529 / 2,829 / 696 (the cross-core wake-up). It pays only when calls queue up:
   many processes at once, or calls that need no immediate answer (asynchronous).
+- The real system already has the same-core burst: POSIX_SYS_BATCH (up to 128 calls in the shared
+  buffer, run in order, one IPC). fstat per call: 10,284 cycles plain, 2,567 in batches of 4, 700 of
+  16, 224 of 64, 148 of 128; posix_server's own work is ~100-150. bench.py's batch_fstat_100k
+  (batches of 16): 37.7 ms against Linux's ~90-100 ms of plain fstat. The mechanism exists; what is
+  missing is programs using it without being changed (next: where libc and the runtime can batch on
+  their own without changing POSIX semantics, and a ring the server drains on every entry).
