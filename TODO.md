@@ -3,6 +3,10 @@
 Status: `[x]` done · `[~]` in progress · `[ ]` pending.
 Cost: **S** = one session or less · **M** = a few sessions · **L** = weeks.
 
+Branches: `main` ⊂ `cloud` ⊂ `desktop` ⊂ `wasm` (see the README). Work on shared code goes on
+`cloud` and is merged up; this file is edited on every branch, and the items that are only true
+of one (the desktop, item 8's later phases; wasmkit, item 24) are updated on that branch.
+
 Principles the plan follows:
 - **A verified kernel and isolated services**, not "everything verified": posix_server and the
   other components are ordinary C. The goal is that a failure in one service cannot take the
