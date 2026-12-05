@@ -885,6 +885,22 @@ static long do_stat(long dirfd, long flags)
     return stat_ino(ino);
 }
 
+/* POSIX_SYS_STATAT_MANY: do_stat on each slot, the shared buffer pointed at the slot (the name is
+ * read from its start and the stat written there), so every case do_stat knows works the same */
+long vfs_statat_many(long dirfd, long count, long flags)
+{
+    if (count < 0 || count > POSIX_STATAT_MANY_MAX) return -EINVAL;
+    uintptr_t base = client_buf;
+    int64_t *rets = (int64_t *)base;
+    for (long i = 0; i < count; i++) {
+        client_buf = base + POSIX_STATAT_SLOTS_OFF + (uintptr_t)i * POSIX_STATAT_SLOT;
+        ((char *)client_buf)[POSIX_STATAT_SLOT - 1] = 0;
+        rets[i] = do_stat(dirfd, flags & AT_SYMLINK_NOFOLLOW);
+    }
+    client_buf = base;
+    return count;
+}
+
 static long do_getdents(long fd, size_t len)
 {
     struct ofile *f = fd_get(fd);

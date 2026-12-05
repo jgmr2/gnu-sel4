@@ -25,6 +25,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <spawn.h>
@@ -133,6 +134,51 @@ static double t_batch_fstat(void)
     return t;
 }
 #endif
+
+/* What ls -l does: read a directory of 2000 files on the disk, then fstatat each one. The files
+ * are made once (not timed). many=1: GNU/seL4's POSIX_SYS_STATAT_MANY, one call for them all */
+#define LS_FILES 2000
+static char ls_names[LS_FILES * 16];
+static struct stat ls_st[LS_FILES];
+static long ls_res[LS_FILES];
+static double t_ls(int many)
+{
+    char d[256], p[300];
+    path(d, sizeof d, diskdir, "bench_ls");
+    if (mkdir(d, 0755) == 0)
+        for (int i = 0; i < LS_FILES; i++) {
+            snprintf(p, sizeof p, "%s/f%04d", d, i);
+            int fd = open(p, O_CREAT | O_WRONLY, 0644);
+            if (fd < 0) return -1;
+            close(fd);
+        }
+    double t0 = now_ms();
+    DIR *dir = opendir(d);
+    if (!dir) return -1;
+    struct dirent *e;
+    int n = 0;
+    char *q = ls_names;
+    while ((e = readdir(dir)) && n < LS_FILES) {
+        if (e->d_name[0] == '.') continue;
+        size_t l = strlen(e->d_name) + 1;
+        memcpy(q, e->d_name, l);
+        q += l;
+        n++;
+    }
+    if (n != LS_FILES) { closedir(dir); return -1; }
+    if (many) {
+#ifdef HAVE_BATCH
+        if (syscall(1005, (long)dirfd(dir), (long)ls_names, (long)n, (long)AT_SYMLINK_NOFOLLOW,
+                    (long)ls_st, (long)ls_res) != n) { closedir(dir); return -1; }
+#endif
+    } else {
+        q = ls_names;
+        for (int i = 0; i < n; i++, q += strlen(q) + 1)
+            if (fstatat(dirfd(dir), q, &ls_st[i], AT_SYMLINK_NOFOLLOW)) { closedir(dir); return -1; }
+    }
+    closedir(dir);
+    return now_ms() - t0;
+}
 
 static void *noop(void *a) { return a; }
 
@@ -279,6 +325,10 @@ int main(int argc, char **argv)
         out("disk_write_16m", r, t_disk(&rd));
         out("disk_read_16m", r, rd);
         out("mmap_shared_12m", r, t_mmap());
+        out("ls_2000", r, t_ls(0));
+#ifdef HAVE_BATCH
+        out("ls_2000_many", r, t_ls(1));
+#endif
         out("tcp_sendfile_4m", r, t_tcp(19100 + r));
     }
     printf("BENCH-END\n");

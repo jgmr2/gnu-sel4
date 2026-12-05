@@ -1651,6 +1651,27 @@ static long sel4_syscall(long n, long a1, long a2, long a3, long a4, long a5, lo
         }
         return r;
     }
+    case POSIX_SYS_STATAT_MANY: {             /* a1 dirfd, a2 names (NUL-separated), a3 count, a4 flags,
+                                                 a5 struct stat[count], a6 long results[count] */
+        long cnt = a3;
+        if (cnt < 0 || cnt > POSIX_STATAT_MANY_MAX) return -EINVAL;
+        const char *nm = (const char *)a2;
+        char *buf = (char *)rt_buf();
+        for (long i = 0; i < cnt; i++) {
+            size_t l = strlen(nm);
+            char *slot = buf + POSIX_STATAT_SLOTS_OFF + i * POSIX_STATAT_SLOT;
+            if (l >= POSIX_STATAT_SLOT) slot[0] = 0;          /* too long: fails (ENOENT) */
+            else memcpy(slot, nm, l + 1);
+            nm += l + 1;
+        }
+        long r = server_call(n, a1, cnt, a4, 0, 0, 0);
+        for (long i = 0; i < r && i < cnt; i++) {
+            long ri = (long)((int64_t *)buf)[i];
+            ((long *)a6)[i] = ri;
+            if (ri >= 0) stat_from_proto((struct stat *)a5 + i, buf + POSIX_STATAT_SLOTS_OFF + i * POSIX_STATAT_SLOT);
+        }
+        return r;
+    }
     /* the rest: no pointers (or not translated yet) -> to the server as is */
     default:
         return server_call(n, a1, a2, a3, a4, a5, a6);

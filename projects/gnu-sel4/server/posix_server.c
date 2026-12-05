@@ -216,6 +216,9 @@ microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo)
     if (n == POSIX_SYS_BATCH) {
         r = sys_batch(a2);
         reply_direct = false;
+    } else if (n == POSIX_SYS_STATAT_MANY) {
+        r = vfs_statat_many(a1, a2, a3);
+        reply_direct = false;
     } else {
         r = dispatch_one(n, a1, a2, a3, a4, a5, a6);
     }
