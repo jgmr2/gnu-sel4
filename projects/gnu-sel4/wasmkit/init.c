@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 int main(void)
@@ -22,6 +23,20 @@ int main(void)
         ioctl(fd, TIOCSCTTY, 0);
         for (int i = 0; i < 3; i++) dup2(fd, i);
         if (fd > 2) close(fd);
+    }
+    /* A display (the page's ?text turns it off): the desktop, as the test user */
+    int fb = open("/dev/fb0", O_RDWR);
+    unsigned char var[160];
+    if (fb >= 0 && ioctl(fb, 0x4600, var) == 0) {
+        close(fb);
+        setgid(1002);
+        setuid(1002);
+        setenv("HOME", "/home/x", 1);
+        setenv("USER", "x", 1);
+        setenv("LOGNAME", "x", 1);
+        chdir("/home/x");
+        execl("/bin/webdesk", "webdesk", (char *)0);
+        perror("init: /bin/webdesk");
     }
     printf("\nGNU/seL4 in WebAssembly: posix_server, fs_ext2 and dash, no emulator (no fork yet:\n"
            "builtins and exec only)\n\n");

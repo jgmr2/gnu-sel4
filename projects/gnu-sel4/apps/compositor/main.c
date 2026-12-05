@@ -19,13 +19,15 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef WEBDESK
+#include <spawn.h>
 #include <sys/epoll.h>
-#include <sys/stat.h>
 #include <sys/timerfd.h>
+#endif
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -46,6 +48,10 @@ long now_ms(void)
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
+#ifdef WEBDESK
+void embed_launch(struct comp *c, const char *const argv[]);   /* embed.c: the program in this process */
+void comp_spawn(struct comp *c, const char *const argv[]) { embed_launch(c, argv); }
+#else
 void comp_spawn(struct comp *c, const char *const argv[])
 {
     (void)c;
@@ -53,6 +59,7 @@ void comp_spawn(struct comp *c, const char *const argv[])
     if (posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ) != 0)
         fprintf(stderr, "compositor: cannot start %s\n", argv[0]);
 }
+#endif
 
 void comp_quit(struct comp *c, int code)
 {
@@ -87,12 +94,18 @@ void comp_set_tiling(struct comp *c, int on)
 
 /* ---------------- keyboard ---------------- */
 
+#ifdef WEBDESK
+void embed_text(const char *s);
+#endif
 static void on_text(const char *s, size_t n)
 {
     char t[16];
     if (!n || n >= sizeof t) return;
     memcpy(t, s, n);
     t[n] = 0;
+#ifdef WEBDESK
+    if (!G->menu_open) { embed_text(t); return; }      /* in one process: the focused program */
+#endif
     shell_text(G, t);
 }
 
@@ -163,7 +176,11 @@ static void on_key(struct comp *c, int code, int value)
     if (ctrl && alt && code == 20) { static const char *const t[] = { "/bin/wlterm", NULL }; if (!repeat) comp_spawn(c, t); return; }
     if (ctrl && alt && code == 14) { comp_quit(c, EXIT_LOGOUT); return; }
     if (shell_key(c, code)) return;
+#ifdef WEBDESK
+    proto_send_key(c, (uint32_t)code, 1);                       /* the page's key repeats come as they are */
+#else
     if (!repeat) proto_send_key(c, (uint32_t)code, 1);          /* clients repeat keys themselves */
+#endif
 }
 
 static void handle_kbd(struct comp *c)
@@ -352,6 +369,9 @@ static void tick(struct comp *c)
     if (tm.tm_min != c->clock_min) { c->clock_min = tm.tm_min; c->dirty = true; }
 }
 
+#ifdef WEBDESK
+#include "../webdesk/web_main.inc"
+#else
 static void ep_add(int ep, int fd)
 {
     if (fd < 0) return;
@@ -438,3 +458,4 @@ int main(int argc, char **argv)
     wl_display_destroy(c.dpy);
     return c.exit_code;
 }
+#endif

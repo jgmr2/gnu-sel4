@@ -7,44 +7,56 @@
 #include "ui.h"
 #include "keymap.h"
 #include <errno.h>
-#include <poll.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef UI_EMBED
+#include <poll.h>
+#include <spawn.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 #include <wayland-client.h>
 #include <xdg-shell-client-protocol.h>
 
 extern char **environ;
+#endif
 
 struct theme ui_theme;
 int ui_w, ui_h, ui_ctrl, ui_shift, ui_px = -1, ui_py = -1;
 
-static struct { int x, y, w, h, id, arg; } zones[256];
-static int nzones;
+static struct ui_zones default_zones;
+struct ui_zones *ui_zs = &default_zones;           /* embedded: one set for each window */
 
 void ui_zone(int x, int y, int w, int h, int id, int arg)
 {
-    if (nzones < (int)(sizeof zones / sizeof *zones))
-        zones[nzones++] = (typeof(zones[0])){ x, y, w, h, id, arg };
+    struct ui_zones *z = ui_zs;
+    if (z->n < (int)(sizeof z->z / sizeof *z->z))
+        z->z[z->n++] = (typeof(z->z[0])){ x, y, w, h, id, arg };
 }
 
 int ui_zone_at(int x, int y, int *arg)
 {
-    for (int k = nzones - 1; k >= 0; k--)          /* the last named is on top */
-        if (x >= zones[k].x && x < zones[k].x + zones[k].w && y >= zones[k].y && y < zones[k].y + zones[k].h) {
-            if (arg) *arg = zones[k].arg;
-            return zones[k].id;
+    struct ui_zones *z = ui_zs;
+    for (int k = z->n - 1; k >= 0; k--)            /* the last named is on top */
+        if (x >= z->z[k].x && x < z->z[k].x + z->z[k].w && y >= z->z[k].y && y < z->z[k].y + z->z[k].h) {
+            if (arg) *arg = z->z[k].arg;
+            return z->z[k].id;
         }
     return 0;
 }
 
 int ui_hover(int x, int y, int w, int h) { return ui_px >= x && ui_px < x + w && ui_py >= y && ui_py < y + h; }
 
+long ui_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+#ifndef UI_EMBED
 static struct ui_app *app;
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
@@ -61,12 +73,6 @@ static int rep_key = -1;                /* key repeat: the compositor leaves it 
 static long rep_next, theme_next;
 static long stamp;
 
-long ui_now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
 
 void ui_redraw(void) { dirty = 1; }
 void ui_quit(void) { running = 0; }
@@ -111,7 +117,7 @@ static void present(void)
     struct canvas c;
     gfx_init(&c, px, ui_w, ui_h, ui_w);
     gfx_fill(&c, 0, 0, ui_w, ui_h, ui_theme.win_bg);
-    nzones = 0;
+    ui_zs->n = 0;
     if (app->draw) app->draw(&c);
     memcpy(shm_px, px, shm_bytes);      /* drawn aside, copied at once: no half-drawn frames */
     wl_surface_attach(surf, buf, 0, 0);
@@ -334,6 +340,8 @@ int ui_run(struct ui_app *a)
     wl_display_disconnect(dpy);
     return 0;
 }
+
+#endif
 
 /* ---------------- widgets ---------------- */
 

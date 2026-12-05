@@ -43,8 +43,13 @@ int render_init(struct comp *c)
     c->fb_h = (int)v.yres;
     c->fb_stride = fx.line_length ? (int)fx.line_length / 4 : (int)v.xres;
     c->fb_bytes = (size_t)c->fb_stride * c->fb_h * 4;
+#ifdef WEBDESK
+    c->fb = malloc(c->fb_bytes);                 /* drawn aside, written to /dev/fb0 whole: no mmap */
+    if (!c->fb) return -1;
+#else
     c->fb = mmap(NULL, c->fb_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, c->fb_fd, 0);
     if (c->fb == MAP_FAILED) { perror("mmap /dev/fb0"); c->fb = NULL; return -1; }
+#endif
     c->wall = malloc(c->fb_bytes);
     if (!c->wall) return -1;
     gfx_init(&c->scr, c->fb, c->fb_w, c->fb_h, c->fb_stride);
@@ -60,7 +65,11 @@ void render_cleanup(struct comp *c)
         memset(c->fb, 0, c->fb_bytes);
         struct fb_var v = {0};
         ioctl(c->fb_fd, 0x4606 /* FBIOPAN_DISPLAY */, &v);
+#ifdef WEBDESK
+        free(c->fb);
+#else
         munmap(c->fb, c->fb_bytes);
+#endif
     }
     free(c->wall);
     if (c->fb_fd >= 0) close(c->fb_fd);
@@ -94,12 +103,18 @@ static void blit_client(struct comp *c, struct comp_window *w)
     wm_client_rect(w, &x, &y, &cw, &ch);
     struct canvas cv = c->scr;
     gfx_clip(&cv, x, y, cw, ch);
+#ifdef WEBDESK
+    if (!w->surf || !w->surf->px) { gfx_fill(&cv, x, y, cw, ch, c->th.win_bg); return; }
+    int bw = w->surf->w, bh = w->surf->h, bstride = bw;
+    const uint32_t *src = w->surf->px;
+#else
     struct wl_shm_buffer *shm = w->surf && w->surf->buf_res ? wl_shm_buffer_get(w->surf->buf_res) : NULL;
     if (!shm) { gfx_fill(&cv, x, y, cw, ch, c->th.win_bg); return; }
     wl_shm_buffer_begin_access(shm);
     int bw = wl_shm_buffer_get_width(shm), bh = wl_shm_buffer_get_height(shm);
     int bstride = wl_shm_buffer_get_stride(shm) / 4;
     const uint32_t *src = wl_shm_buffer_get_data(shm);
+#endif
     /* a buffer smaller than the window (while resizing): the rest in the window colour */
     if (bw < cw) gfx_fill(&cv, x + bw, y, cw - bw, ch, c->th.win_bg);
     if (bh < ch) gfx_fill(&cv, x, y + bh, cw, ch - bh, c->th.win_bg);
@@ -109,7 +124,9 @@ static void blit_client(struct comp *c, struct comp_window *w)
         if (x1 > x0)
             memcpy(c->fb + (size_t)r * c->fb_stride + x0, src + (size_t)(r - y) * bstride + (x0 - x),
                    (size_t)(x1 - x0) * 4);
+#ifndef WEBDESK
     wl_shm_buffer_end_access(shm);
+#endif
 }
 
 /* the three Windows-style buttons: minimize, maximize (or restore), close */
@@ -186,7 +203,19 @@ void render_frame(struct comp *c)
         }
     shell_draw(c);
     draw_cursor(c);
+#ifdef WEBDESK
+    {   /* the page's screen is the file: the whole frame, in pieces the server's buffer holds */
+        const char *p = (const char *)c->fb;
+        size_t off = 0;
+        for (size_t left = c->fb_bytes; left > 0;) {
+            ssize_t n = pwrite(c->fb_fd, p, left > 0x80000 ? 0x80000 : left, (off_t)off);
+            if (n <= 0) break;
+            p += n; left -= (size_t)n; off += (size_t)n;
+        }
+    }
+#else
     struct fb_var v = {0};
     ioctl(c->fb_fd, 0x4606 /* FBIOPAN_DISPLAY */, &v);
+#endif
     c->dirty = false;
 }

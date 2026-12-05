@@ -137,11 +137,16 @@ int wm_new(struct comp *c, struct comp_surface *s)
 /* A free window's frame around the size its program chose, centred (a little cascaded) */
 static void fit_to_buffer(struct comp *c, struct comp_window *w)
 {
+#ifdef WEBDESK
+    if (!w->surf || !w->surf->px) return;
+    int bw = w->surf->w, bh = w->surf->h;
+#else
     struct wl_shm_buffer *b = w->surf && w->surf->buf_res ? wl_shm_buffer_get(w->surf->buf_res) : NULL;
     if (!b) return;
+    int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
+#endif
     int ax, ay, aw, ah;
     work_area(c, &ax, &ay, &aw, &ah);
-    int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
     w->w = bw + 2 < aw ? bw + 2 : aw;
     w->h = bh + TITLE_H + 1 < ah ? bh + TITLE_H + 1 : ah;
     int k = (int)(w->seq % 6) - 2;
@@ -258,7 +263,11 @@ void wm_snap(struct comp *c, int i, int side)
 
 void wm_close(struct comp *c, int i)
 {
+#ifdef WEBDESK
+    if (i >= 0 && c->wins[i].used) proto_close(c, i);
+#else
     if (i >= 0 && c->wins[i].used && c->wins[i].toplevel) xdg_toplevel_send_close(c->wins[i].toplevel);
+#endif
 }
 
 /* Alt+Tab: the window at the bottom comes up, so repeating it goes through them all */

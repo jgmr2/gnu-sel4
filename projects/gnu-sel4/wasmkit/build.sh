@@ -62,7 +62,22 @@ rm -f "$OUT"/*.o
 
 # Programs: the sysroot (musl for wasm32, the runtime, sel4-cc), then init and a test (hello)
 "$HERE/build-sysroot.sh" "$OUT/../sysroot" >/dev/null
-for p in init hello fbtest; do "$OUT/../sysroot/bin/sel4-cc" -O2 "$HERE/$p.c" -o "$OUT/$p.wasm"; done
+for p in init hello fbtest pt; do "$OUT/../sysroot/bin/sel4-cc" -O2 "$HERE/$p.c" -o "$OUT/$p.wasm"; done
+
+# The desktop: the compositor's window manager and shell with the programs in one process
+# (apps/webdesk); each program's main under its own name
+D="$HERE/.."
+WD="$OUT/webdesk-obj"; mkdir -p "$WD"
+CC="$OUT/../sysroot/bin/sel4-cc"
+WFLAGS="-O2 -DWEBDESK -DUI_EMBED -I$D/apps/compositor -I$D/desktop -I$D/console -I$D/include -I$GEN"
+for f in apps/compositor/main apps/compositor/wm apps/compositor/render apps/compositor/shell \
+         apps/webdesk/embed desktop/gfx desktop/theme desktop/ui console/keymap console/layouts apps/files/fsops; do
+    "$CC" $WFLAGS -c "$D/$f.c" -o "$WD/$(basename "$f").o"
+done
+"$CC" $WFLAGS -Dmain=files_main -c "$D/apps/files/files.c" -o "$WD/files.o"
+"$CC" $WFLAGS -Dmain=settings_main -c "$D/apps/settings/settings.c" -o "$WD/settings.o"
+"$CC" -O2 "$WD"/*.o -o "$OUT/webdesk.wasm"
+rm -rf "$WD"
 
 # The RAM disk: /etc, the homes, the accounts (x / holamundo), then the programs below
 "$HERE/make-rootfs.sh" "$OUT/part1.img" "${ROOTFS_MB:-64}"
@@ -76,6 +91,8 @@ install_prog() {   # install_prog <file> <path>
 install_prog "$OUT/init.wasm" /sbin/init
 install_prog "$OUT/hello.wasm" /bin/hello
 install_prog "$OUT/fbtest.wasm" /bin/fbtest
+install_prog "$OUT/pt.wasm" /bin/pt
+install_prog "$OUT/webdesk.wasm" /bin/webdesk
 PS=procps/inst/usr/local/bin NC=ncurses/inst/usr/bin
 for p in coreutils/src/coreutils:/bin/coreutils dash/src/dash:/bin/dash vim/src/vim:/bin/vim \
          $(for b in ps top free uptime pgrep pkill pidof watch vmstat pwdx tload; do echo "$PS/$b:/bin/$b"; done) \

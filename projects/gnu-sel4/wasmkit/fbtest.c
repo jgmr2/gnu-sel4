@@ -20,12 +20,12 @@ static uint32_t shot[W * H];
 
 static void present(int fb)
 {
-    lseek(fb, 0, SEEK_SET);
     const char *p = (const char *)shot;
+    size_t off = 0;
     for (size_t left = sizeof shot; left;) {
-        ssize_t n = write(fb, p, left > 0x80000 ? 0x80000 : left);
+        ssize_t n = pwrite(fb, p, left > 0x80000 ? 0x80000 : left, off);
         if (n <= 0) break;
-        p += n; left -= n;
+        p += n; left -= n; off += n;
     }
 }
 

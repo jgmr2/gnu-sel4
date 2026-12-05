@@ -70,13 +70,25 @@ while (args.length) {
     const a = args.shift();
     if (a === '--wait') await new Promise(r => setTimeout(r, +args.shift()));
     else if (a === '--type') {
-        await evalJs(`(document.querySelector('.xterm-helper-textarea')||document.body).focus()`);
+        await evalJs(`(document.querySelector('canvas:not([hidden])')||document.querySelector('.xterm-helper-textarea')||document.body).focus()`);
         await type(JSON.parse(`"${args.shift().replace(/"/g, '\\"')}"`));
     } else if (a === '--shot') {
         const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
         writeFileSync(args.shift(), Buffer.from(data, 'base64'));
     } else if (a === '--text') {
         console.log(await evalJs(`(document.querySelector('.xterm-rows') ? [...document.querySelectorAll('.xterm-rows > div')].map(r => r.textContent.replace(/\\s+$/, '')).join('\\n').replace(/\\n+$/, '') : document.body.innerText)`));
+    } else if (a === '--key') {                            // --key KeyA: a key down and up on the screen
+        const code = args.shift();
+        for (const t of ['keydown', 'keyup']) {
+            await evalJs(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('${t}', { code: '${code}', bubbles: true, cancelable: true }))`);
+            await new Promise(r => setTimeout(r, 80));
+        }
+    } else if (a === '--click' || a === '--move') {       // canvas pixels (1280x800): --click X Y
+        const r = JSON.parse(await evalJs(`JSON.stringify(document.querySelector('canvas').getBoundingClientRect())`));
+        const x = r.left + +args.shift() * r.width / 1280, y = r.top + +args.shift() * r.height / 800;
+        const ev = t => evalJs(`document.querySelector('canvas').dispatchEvent(new MouseEvent('${t}', { clientX: ${x}, clientY: ${y}, button: 0, bubbles: true }))`);
+        await ev('mousemove');
+        if (a === '--click') { await new Promise(r => setTimeout(r, 150)); await ev('mousedown'); await new Promise(r => setTimeout(r, 150)); await ev('mouseup'); }
     } else if (a === '--eval') {
         console.log(JSON.stringify(await evalJs(args.shift())));
     }

@@ -47,6 +47,10 @@ void ui_set_title(const char *title);
 long ui_now_ms(void);
 int  ui_spawn(char *const argv[]);                  /* starts a program; 0 or -errno */
 
+/* The areas of the current window: embedded in one process (the browser port) each window has its own */
+struct ui_zones { struct { int x, y, w, h, id, arg; } z[256]; int n; };
+extern struct ui_zones *ui_zs;
+
 /* Clickable areas, immediate-mode style: draw() names them with ui_zone (they last until the
  * next draw), the pointer callback asks ui_zone_at which one was hit; ui_hover tells draw()
  * whether the pointer is over a rectangle */

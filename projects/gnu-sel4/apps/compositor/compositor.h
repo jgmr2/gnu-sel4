@@ -19,9 +19,17 @@
 #define COMPOSITOR_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#ifdef WEBDESK
+/* The browser port (wasmkit): the programs live in this process (apps/webdesk/embed.c), no
+ * Wayland: a surface is the pixels a program drew */
+struct wl_display; struct wl_resource;
+struct wl_list { int unused; };
+#else
 #include <wayland-server.h>
 #include <xdg-shell-server-protocol.h>
+#endif
 #include "gfx.h"
 #include "theme.h"
 
@@ -36,6 +44,12 @@ enum { EXIT_LOGOUT = 0, EXIT_POWEROFF = 10, EXIT_REBOOT = 11 };
 enum hit { HIT_NONE, HIT_CLIENT, HIT_TITLE, HIT_MIN, HIT_MAX, HIT_CLOSE, HIT_EDGE };
 enum { EDGE_L = 1, EDGE_R = 2, EDGE_T = 4, EDGE_B = 8 };
 
+#ifdef WEBDESK
+struct comp_surface {
+    uint32_t *px;               /* what the program drew, w x h */
+    int w, h;
+};
+#else
 struct comp_surface {
     struct wl_resource *res;
     struct wl_resource *buf_res;
@@ -44,6 +58,7 @@ struct comp_surface {
     struct wl_resource *pending_buf;
     struct wl_listener buf_gone, pending_gone;   /* a client may destroy a buffer still shown */
 };
+#endif
 
 struct comp_window {
     bool used, mapped, minimized, maximized;
@@ -164,5 +179,8 @@ void proto_ptr_motion(struct comp *c);
 void proto_ptr_button(struct comp *c, uint32_t btn, uint32_t state);
 void proto_ptr_axis(struct comp *c, int steps);
 void proto_configure(struct comp *c, int i, int w, int h, int flags);
+#ifdef WEBDESK
+void proto_close(struct comp *c, int i);        /* the program is asked to close */
+#endif
 
 #endif
