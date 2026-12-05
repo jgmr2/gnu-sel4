@@ -37,3 +37,21 @@ login only identifies (scope drive.file first; restricted scopes need verificati
 ## First step for the next session
 List real Java support tickets (application, Java version asked for, the error, today's fix):
 the first target is chosen from them.
+
+## Measured on December 5, 2026 (one laptop, i5-8350U, QEMU+KVM; repeat before quoting)
+Same VM for both systems (tools/bench/bench.py, preflight checks, ~27 s): GNU/seL4 was 1.8x to 8.6x
+slower than Linux in every test; the README's table compared against Linux in Docker.
+- A system call costs ~9,800 cycles round trip and posix_server works ~400 of them. Fixed: the vDSO
+  was lost after vfork+exec (posix_spawn); a timer IPC on every call (load average); 4-word messages.
+  fstat went from 8.6x to ~6x Linux. Not the cause: message length (fastpath), debug kernel (~13%).
+- PCID (tools/sel4-kernel.sh pcid): -14%. The SDK has it off; this CPU needs the Meltdown mitigation.
+- A passive posix_server (MCS: no scheduling-context switch per call) hangs at boot: to investigate.
+- SMP kernel: the plain IPC gets 60% dearer (the kernel lock).
+- Rings (tools/ringproto): a request through shared memory with both sides spinning on two cores
+  costs 200-400 cycles (Linux's syscall here ~1,700). Any cross-core wake-up costs >= 20 us under
+  KVM (~60 us after a long idle; ~23 us with the idle thread spinning, tools/sel4-kernel.sh idle-poll).
+  The server must spin longer than the gap between requests; the design: one wake-up per burst (the
+  server drains every process's ring, spins a short while, sleeps), work piggybacked on wake-ups that
+  happen anyway, asynchronous calls, and a dedicated spinning core only under sustained load, chosen
+  by a control-plane "master" (never on the data path). Desktop idea: the master and system services
+  on efficiency cores, the rings of heavy processes on performance cores.

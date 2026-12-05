@@ -120,6 +120,8 @@ def main():
             "-serial", "stdio", "-monitor", "none",
             "-drive", "file=%s,format=raw,if=none,id=hd" % COPY, "-device", "virtio-blk-pci,drive=hd,addr=0x3.0",
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,addr=0x4.0"]
+    if os.environ.get("QEMU_SMP"):                   # QEMU_SMP=2: more cores (an smp-* MICROKIT_CONFIG build)
+        qemu += ["-smp", os.environ["QEMU_SMP"]]
     p = subprocess.Popen(qemu, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     os.set_blocking(p.stdout.fileno(), False)
     end, results, buf, t0, done = None, [], b"", time.time(), None   # done: when the end was seen
