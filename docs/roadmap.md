@@ -66,3 +66,16 @@ slower than Linux in every test; the README's table compared against Linux in Do
   (batches of 16): 37.7 ms against Linux's ~90-100 ms of plain fstat. The mechanism exists; what is
   missing is programs using it without being changed (next: where libc and the runtime can batch on
   their own without changing POSIX semantics, and a ring the server drains on every entry).
+
+### Lookup and stat cache in posix_server (December 5, 2026)
+
+`ls -l` of 2000 files on ext2 (readdir + fstatat each), warm:
+
+| | before | with the cache |
+|---|---:|---:|
+| one by one | 50–57 ms | 20–21 ms |
+| `POSIX_SYS_STATAT_MANY` | 38–43 ms | 9.2–9.4 ms |
+
+- Path + follow + credentials -> inode, and inode -> stat, in posix_server (4096 entries each; 1024 thrashed on a 2000-file pass).
+- Operations on names, links or permissions empty both; writes, truncate and times drop only that inode's stat.
+- The first (cold) pass still costs one `fs_ext2` IPC per lookup and per stat.

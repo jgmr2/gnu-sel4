@@ -127,6 +127,34 @@ static void fs_send_cred(void)
 uint64_t fs_flush_at;
 #define FS_FLUSH_NS 5000000000ULL
 
+/* Lookup cache: path + follow + credentials -> fs_ext2's answer. posix_server is fs_ext2's only
+ * client, so any operation that may change the disk bumps lc_gen and every entry goes stale */
+#define LC_N 4096
+#define LC_PATH 112
+struct lc_ent { uint32_t gen, cuid, cgid, cgh; uint8_t follow; long ino; char path[LC_PATH]; };
+static struct lc_ent lc[LC_N];
+static uint32_t lc_gen = 1;
+
+/* Stat cache by inode (reads do not touch atime in fs_ext2). Same generation as the lookup cache,
+ * and an operation on one inode's data or times drops only that inode's entry */
+#define SC_N 4096
+static struct sc_ent { uint32_t gen, ino; uint8_t st[K_STAT_SIZE]; } sc[SC_N];
+
+static void lc_note(long op, uint64_t a1)
+{
+    switch (op) {
+    case FS_OP_LOOKUP: case FS_OP_STAT: case FS_OP_READ: case FS_OP_READ_REF: case FS_OP_GETDENTS:
+    case FS_OP_READLINK: case FS_OP_STATFS: case FS_OP_STATS: case FS_OP_STATE: case FS_OP_SYNC:
+    case FS_OP_SETCLOCK:
+        return;
+    case FS_OP_WRITE: case FS_OP_TRUNCATE: case FS_OP_SETTIMES: case FS_OP_WRITE_REF: case FS_OP_WRITE_COMMIT:
+        if (sc[a1 % SC_N].ino == a1) sc[a1 % SC_N].gen = 0;
+        return;
+    default:                                           /* names, links, permissions: everything */
+        lc_gen++;
+    }
+}
+
 long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3)
 {
     uint64_t t0 = clock_rdtsc();
@@ -136,6 +164,7 @@ long fs_call(long op, uint64_t a1, uint64_t a2, uint64_t a3)
         fs_flush_at = timer_now_ns() + FS_FLUSH_NS;
         timer_rearm();
     }
+    lc_note(op, a1);
     fs_send_cred();
     microkit_mr_set(0, op);
     microkit_mr_set(1, a1);
@@ -167,13 +196,41 @@ uint32_t last_uid, last_gid;
 
 long fs_lookup(const char *abs, bool follow, uint32_t *mode, uint64_t *size)
 {
+    uint32_t cuid = 0, cgid = 0, cgh = 0, h = 2166136261u;
+    if (!fs_as_server && cur) {
+        cuid = cur->euid; cgid = cur->egid; cgh = cur->ngroups;
+        for (int i = 0; i < cur->ngroups; i++) cgh = cgh * 31 + cur->groups[i];
+    }
+    size_t n = 0;
+    for (; abs[n]; n++) h = (h ^ (uint8_t)abs[n]) * 16777619u;
+    struct lc_ent *e = n < LC_PATH ? &lc[(h ^ follow ^ cuid * 7) % LC_N] : NULL;
+    if (e && e->gen == lc_gen && e->follow == follow && e->cuid == cuid && e->cgid == cgid && e->cgh == cgh &&
+        !memcmp(e->path, abs, n + 1)) {
+        if (e->ino < 0) return e->ino;
+        struct sc_ent *t = &sc[e->ino % SC_N];
+        if (t->gen == lc_gen && t->ino == (uint32_t)e->ino) {   /* its attributes are known too */
+            if (mode) *mode = *(uint32_t *)(t->st + 24);
+            if (size) *size = *(uint64_t *)(t->st + ST_SIZE_OFFSET);
+            last_uid = *(uint32_t *)(t->st + 28);
+            last_gid = *(uint32_t *)(t->st + 32);
+            return e->ino;
+        }
+    }
     fs_set_path(0, abs);
+    uint32_t gen = lc_gen;
     long ino = fs_call(FS_OP_LOOKUP, follow, 0, 0);
+    uint32_t m = 0; uint64_t sz = 0;
     if (ino >= 0) {
-        if (mode) *mode = microkit_mr_get(1);
-        if (size) *size = microkit_mr_get(2);
+        m = microkit_mr_get(1); sz = microkit_mr_get(2);
+        if (mode) *mode = m;
+        if (size) *size = sz;
         last_uid = microkit_mr_get(3);
         last_gid = microkit_mr_get(4);
+    }
+    if (e && gen == lc_gen && (ino >= 0 || ino == -ENOENT)) {
+        e->gen = gen; e->follow = follow; e->cuid = cuid; e->cgid = cgid; e->cgh = cgh;
+        e->ino = ino;
+        memcpy(e->path, abs, n + 1);
     }
     return ino;
 }
@@ -797,8 +854,17 @@ static long do_lseek(long fd, int64_t off, int whence)
 
 static long stat_ino(uint32_t ino)
 {
+    struct sc_ent *e = &sc[ino % SC_N];
+    if (e->gen == lc_gen && e->ino == ino) {
+        memcpy((void *)client_buf, e->st, K_STAT_SIZE);
+        return 0;
+    }
+    uint32_t gen = lc_gen;
     long r = fs_call(FS_OP_STAT, ino, 0, 0);
-    if (r >= 0) memcpy((void *)client_buf, (void *)fs_buf, K_STAT_SIZE);
+    if (r >= 0) {
+        memcpy((void *)client_buf, (void *)fs_buf, K_STAT_SIZE);
+        if (gen == lc_gen) { e->gen = gen; e->ino = ino; memcpy(e->st, (void *)fs_buf, K_STAT_SIZE); }
+    }
     return r;
 }
 
