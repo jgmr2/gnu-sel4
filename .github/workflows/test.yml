@@ -84,7 +84,7 @@ jobs:
           tags: gnu-sel4-dev:ci
           cache-from: type=gha
       - name: Build (make PLATFORM=qemu-arm, a fresh disk)
-        run: $IN "$IMAGE" make PLATFORM=qemu-arm 'DISK=$(BUILD_DIR)/fresh-disk.img'
+        run: $IN "$IMAGE" make PLATFORM=qemu-arm NATIVE_LLVM=0 'DISK=$(BUILD_DIR)/fresh-disk.img'
       - name: Test disk
         run: $IN "$IMAGE" tools/test/test-disk.sh
       - name: Smoke test
