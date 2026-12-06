@@ -42,6 +42,11 @@ pd() {   # pd <name> <base> <exported setvars> <sources>...
     for v in $vars; do exports="$exports --export=$v"; done
     # shellcheck disable=SC2086
     wasm-ld $LDFLAGS -z stack-size="${STACK:-65536}" --global-base="$((base))" $exports $objs -o "$OUT/$name.wasm"
+    # LIMIT: where the next region starts; past it, the stack would write over that region
+    if [ -n "${LIMIT:-}" ]; then
+        end=$(llvm-nm "$OUT/$name.wasm" | awk '$3 == "__heap_base" { print $1 }')
+        [ $((0x$end)) -le $((LIMIT)) ] || { echo "$name: data and stack end at 0x$end, past $LIMIT" >&2; exit 1; }
+    fi
 }
 LIBC=$HERE/libc.c
 pd fs_ext2 0x01000000 "fs_buf ramdisk_start ramdisk_end" "$POSIX/fs/ext2/fs_ext2.c" "$HERE/wasmkit.c" "$LIBC"
@@ -56,7 +61,7 @@ for f in "$POSIX"/server/*.c; do
     SRV="$SRV $f"
 done
 CFLAGS="$CFLAGS -I$GEN -DNO_NETSTACK -DNO_ACPI_POWEROFF ${SRV_FLAGS:-}" \
-STACK=1048576 pd posix_server 0x03000000 "fs_buf exec_buf proc_bufs fb_base fb_ipc_vaddr" $SRV "$HERE/server_conf.c" \
+STACK=1048576 LIMIT=0x04000000 pd posix_server 0x03000000 "fs_buf exec_buf proc_bufs fb_base fb_ipc_vaddr" $SRV "$HERE/server_conf.c" \
     "$HERE/wasmkit.c" "$LIBC" "$SDDF/util/printf.c"
 rm -f "$OUT"/*.o
 
