@@ -129,7 +129,11 @@ uint64_t fs_flush_at;
 
 /* Lookup cache: path + follow + credentials -> fs_ext2's answer. posix_server is fs_ext2's only
  * client, so any operation that may change the disk bumps lc_gen and every entry goes stale */
+#ifdef __wasm__
+#define LC_N 1024          /* the browser port: posix_server and its stack fit below fs_buf (0x04000000) */
+#else
 #define LC_N 4096
+#endif
 #define LC_PATH 112
 struct lc_ent { uint32_t gen, cuid, cgid, cgh; uint8_t follow; long ino; char path[LC_PATH]; };
 static struct lc_ent lc[LC_N];
@@ -137,7 +141,7 @@ static uint32_t lc_gen = 1;
 
 /* Stat cache by inode (reads do not touch atime in fs_ext2). Same generation as the lookup cache,
  * and an operation on one inode's data or times drops only that inode's entry */
-#define SC_N 4096
+#define SC_N LC_N
 static struct sc_ent { uint32_t gen, ino; uint8_t st[K_STAT_SIZE]; } sc[SC_N];
 
 static void lc_note(long op, uint64_t a1)
